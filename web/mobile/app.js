@@ -8,6 +8,10 @@
   let recentImages = [];
   let currentIndex = 0;
   let isGenerating = false;
+  let activePromptId = null;
+  let genStartTime = 0;
+  let statusTimer = null;
+  let elapsedTimer = null;
   let activeSheet = null;
   let ws = null;
   let touchStartX = 0;
@@ -502,6 +506,102 @@
     return graph;
   }
 
+  function updateHud(stageLabel, step, maxSteps, percent, indeterminate = false) {
+    const elapsed = genStartTime ? ((Date.now() - genStartTime) / 1000).toFixed(1) : "0.0";
+    const pct = Math.max(0, Math.min(100, Math.round(percent || 0)));
+    const stepText = maxSteps > 0 ? ` ${step}/${maxSteps}` : "";
+    $("hudStage").textContent = `${stageLabel || "处理中"}${stepText}`;
+    $("hudMetric").textContent = `${pct}% · ${elapsed}s`;
+    $("progressFill").style.width = `${pct}%`;
+    const hudFill = $("hudFill");
+    if (indeterminate && pct === 0) {
+      hudFill.classList.add("indeterminate");
+      hudFill.style.width = "38%";
+    } else {
+      hudFill.classList.remove("indeterminate");
+      hudFill.style.width = `${pct}%`;
+    }
+    setStatus("busy", `${stageLabel}${stepText} (${pct}%)`);
+  }
+
+  function stopPollingTimers() {
+    clearInterval(statusTimer);
+    clearInterval(elapsedTimer);
+    statusTimer = null;
+    elapsedTimer = null;
+  }
+
+  function finishGeneration(newImages, errMsg = null) {
+    if (!isGenerating && !activePromptId) return;
+    stopPollingTimers();
+    const totalSec = genStartTime ? ((Date.now() - genStartTime) / 1000).toFixed(1) : "";
+    activePromptId = null;
+    setGeneratingUI(false);
+
+    if (errMsg) {
+      setStatus("error", "执行报错");
+      showToast("执行出错：" + errMsg, 4000);
+      return;
+    }
+
+    setStatus("online", totalSec ? `完成 (${totalSec}s)` : "出图完成！");
+    if (newImages && newImages.length) {
+      const first = newImages[0];
+      recentImages = newImages.concat(
+        recentImages.filter((x) => !newImages.some((n) => n.filename === x.filename && (n.subfolder || "") === (x.subfolder || "")))
+      );
+      currentIndex = 0;
+      renderMainImage();
+      showToast(`出图完成！耗时 ${totalSec || "-"}s`);
+    } else {
+      refreshRecent(true);
+    }
+  }
+
+  async function pollStatusOnce() {
+    if (!isGenerating) return;
+    try {
+      const qs = activePromptId ? `?prompt_id=${encodeURIComponent(activePromptId)}` : "";
+      const res = await fetch("/mobile/api/status" + qs, { cache: "no-store" });
+      if (!res.ok) return;
+      const st = await res.json();
+
+      if (activePromptId && st.prompt_done) {
+        if (st.prompt_status === "error") {
+          finishGeneration(null, st.error || "后端执行报错");
+        } else {
+          finishGeneration(st.prompt_images || []);
+        }
+        return;
+      }
+
+      if (!st.running && st.queue_running === 0 && st.queue_pending === 0 && genStartTime && (Date.now() - genStartTime) > 1500) {
+        await refreshRecent(true);
+        finishGeneration(null);
+        return;
+      }
+
+      if (st.queue_pos && st.queue_pos > 0) {
+        updateHud(`排队中 (前有 ${st.queue_pos} 个)`, 0, 0, 0, true);
+      } else {
+        const indet = st.phase === "loading" || st.phase === "encoding" || (st.max_steps === 0 && st.percent === 0);
+        updateHud(st.stage_label || "处理中", st.step || 0, st.max_steps || 0, st.percent || 0, indet);
+      }
+    } catch (_) {}
+  }
+
+  function startPollingTimers() {
+    stopPollingTimers();
+    statusTimer = setInterval(pollStatusOnce, 450);
+    elapsedTimer = setInterval(() => {
+      if (!isGenerating || !genStartTime) return;
+      const curText = $("hudMetric").textContent;
+      const pctPart = curText.split("·")[0].trim();
+      const elapsed = ((Date.now() - genStartTime) / 1000).toFixed(1);
+      $("hudMetric").textContent = `${pctPart} · ${elapsed}s`;
+    }, 200);
+  }
+
   function setGeneratingUI(running) {
     isGenerating = running;
     const btn = $("btnGenerate");
@@ -509,8 +609,11 @@
     $("genIcon").textContent = running ? "⏹" : "✨";
     $("genLabel").textContent = running ? "停止" : "生图";
     $("progressWrap").classList.toggle("hidden", !running);
+    $("progressHud").classList.toggle("hidden", !running);
     if (!running) {
       $("progressFill").style.width = "0%";
+      $("hudFill").style.width = "0%";
+      $("hudFill").classList.remove("indeterminate");
       $("livePreview").classList.add("hidden");
     }
   }
@@ -530,8 +633,10 @@
     }
 
     const promptGraph = buildPromptGraph();
+    activePromptId = null;
+    genStartTime = Date.now();
     setGeneratingUI(true);
-    setStatus("busy", "排队生图中...");
+    updateHud("提交任务中", 0, 0, 0, true);
 
     try {
       const res = await fetch("/prompt", {
@@ -541,13 +646,19 @@
       });
       const data = await res.json();
       if (!res.ok || data.error || (data.node_errors && Object.keys(data.node_errors).length)) {
+        stopPollingTimers();
         setGeneratingUI(false);
         setStatus("error", "参数或节点有误");
         showToast("提交失败：" + (data.error?.message || "请检查底模/LoRA设置"), 3500);
         return;
       }
+      activePromptId = data.prompt_id || null;
       toggleSheet(null);
+      updateHud("准备模型中", 0, 0, 0, true);
+      startPollingTimers();
+      setTimeout(pollStatusOnce, 250);
     } catch (e) {
+      stopPollingTimers();
       setGeneratingUI(false);
       setStatus("error", "网络提交失败");
       showToast("网络提交失败");
@@ -653,27 +764,33 @@
       if (msg.type === "progress" && msg.data) {
         const { value, max } = msg.data;
         const pct = max ? Math.round((value / max) * 100) : 0;
-        $("progressFill").style.width = `${pct}%`;
-        setStatus("busy", `出图中 ${value}/${max} (${pct}%)`);
+        if (isGenerating) updateHud("采样生成中", value, max, pct, false);
+      } else if (msg.type === "progress_state" && msg.data && msg.data.nodes && isGenerating) {
+        for (const nd of Object.values(msg.data.nodes)) {
+          if (nd && nd.state === "running" && nd.max > 0) {
+            const pct = Math.round((nd.value / nd.max) * 100);
+            updateHud("采样生成中", nd.value, nd.max, pct, false);
+            break;
+          }
+        }
       } else if (msg.type === "executing" && msg.data) {
         if (msg.data.node === null && isGenerating) {
-          setGeneratingUI(false);
-          setStatus("online", "出图完成！");
-          refreshRecent(true);
+          finishGeneration(null);
         }
       } else if (msg.type === "executed" && msg.data && msg.data.output && msg.data.output.images) {
         const imgs = msg.data.output.images;
         if (imgs.length) {
-          recentImages = imgs.concat(
-            recentImages.filter((x) => x.filename !== imgs[0].filename)
-          );
-          currentIndex = 0;
-          renderMainImage();
+          finishGeneration(imgs);
         }
-      } else if (msg.type === "execution_error") {
+      } else if (msg.type === "execution_success" && isGenerating) {
+        finishGeneration(null);
+      } else if (msg.type === "execution_interrupted" && isGenerating) {
+        stopPollingTimers();
+        activePromptId = null;
         setGeneratingUI(false);
-        setStatus("error", "执行报错");
-        showToast("后端执行报错：" + (msg.data?.exception_message || "请检查参数"), 4000);
+        setStatus("online", "已停止");
+      } else if (msg.type === "execution_error") {
+        finishGeneration(null, msg.data?.exception_message || "请检查参数");
       }
     };
   }
@@ -959,6 +1076,14 @@
     }
     await refreshRecent(true);
   }
+
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") {
+      if (!ws || ws.readyState > 1) connectWS();
+      if (isGenerating) pollStatusOnce();
+      else refreshRecent(false);
+    }
+  });
 
   init();
 })();

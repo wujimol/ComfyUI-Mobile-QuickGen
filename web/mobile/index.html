@@ -6,7 +6,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <title>Mobile QuickGen · ComfyUI</title>
-  <link rel="stylesheet" href="/mobile/assets/style.css" />
+  <link rel="stylesheet" href="/mobile/assets/style.css?v=1.1" />
 </head>
 <body>
   <div id="app">
@@ -39,6 +39,20 @@
       <!-- Progress Bar Overlay -->
       <div class="progress-bar-wrap hidden" id="progressWrap">
         <div class="progress-bar-fill" id="progressFill"></div>
+      </div>
+
+      <!-- Floating Live Progress HUD Card -->
+      <div class="progress-hud hidden" id="progressHud">
+        <div class="hud-top">
+          <div class="hud-left">
+            <span class="hud-spinner"></span>
+            <span id="hudStage">准备模型中...</span>
+          </div>
+          <span class="hud-right" id="hudMetric">0% · 0.0s</span>
+        </div>
+        <div class="hud-track">
+          <div class="hud-fill" id="hudFill"></div>
+        </div>
       </div>
 
       <!-- Image Counter & Seed Badge -->
@@ -285,6 +299,6 @@
     <div class="toast hidden" id="toast"></div>
   </div>
 
-  <script src="/mobile/assets/app.js"></script>
+  <script src="/mobile/assets/app.js?v=1.1"></script>
 </body>
 </html>
