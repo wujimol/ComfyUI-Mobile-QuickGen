@@ -1,0 +1,290 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>Mobile QuickGen · ComfyUI</title>
+  <link rel="stylesheet" href="/mobile/assets/style.css" />
+</head>
+<body>
+  <div id="app">
+    <!-- Top Compact Status Bar -->
+    <header class="topbar">
+      <div class="status-pill" id="statusPill">
+        <span class="dot" id="statusDot"></span>
+        <span id="statusText">连接中...</span>
+      </div>
+      <div class="topbar-actions">
+        <button class="icon-btn" id="btnRefresh" title="刷新相册">↻</button>
+        <button class="icon-btn" id="btnSaveImg" title="保存当前原图">⬇</button>
+        <button class="icon-btn" id="btnGallery" title="历史网格">⊞</button>
+        <a class="icon-btn" href="/" title="切回电脑原版界面">🖥</a>
+      </div>
+    </header>
+
+    <!-- Main Image Viewer -->
+    <main class="stage" id="stage">
+      <div class="image-wrap" id="imageWrap">
+        <img id="mainImage" alt="生成结果预览" />
+        <div class="empty-state" id="emptyState">
+          <div class="empty-icon">🎨</div>
+          <div class="empty-title">准备就绪</div>
+          <div class="empty-sub">点下方「📋 粘贴生图」即可直接开画</div>
+        </div>
+        <img id="livePreview" class="live-preview hidden" alt="实时预览" />
+      </div>
+
+      <!-- Progress Bar Overlay -->
+      <div class="progress-bar-wrap hidden" id="progressWrap">
+        <div class="progress-bar-fill" id="progressFill"></div>
+      </div>
+
+      <!-- Image Counter & Seed Badge -->
+      <div class="image-meta hidden" id="imageMeta">
+        <span id="imageIndexText">1 / 1</span>
+      </div>
+
+      <!-- Filmstrip Thumbnails -->
+      <div class="filmstrip" id="filmstrip"></div>
+    </main>
+
+    <!-- Backdrop for Collapsible Sheets -->
+    <div class="sheet-backdrop hidden" id="sheetBackdrop"></div>
+
+    <!-- Collapsible Sheet 1: Prompts -->
+    <section class="bottom-sheet hidden" id="sheetPrompt" aria-label="提示词编辑">
+      <div class="sheet-handle-bar" data-close="sheetPrompt">
+        <div class="sheet-handle"></div>
+        <div class="sheet-header">
+          <span>✏️ 提示词编辑</span>
+          <button class="text-btn" data-close="sheetPrompt">收起</button>
+        </div>
+      </div>
+      <div class="sheet-body">
+        <div class="field-head">
+          <label for="posPrompt">正面提示词 (Positive)</label>
+          <div class="mini-actions">
+            <button class="chip-btn" id="btnPasteToPos">粘贴填入</button>
+            <button class="chip-btn" id="btnClearPos">清空</button>
+          </div>
+        </div>
+        <textarea id="posPrompt" rows="5" placeholder="输入或粘贴英文/Danbooru 标签..."></textarea>
+
+        <!-- Optional Bilingual Autocomplete Bar -->
+        <div class="ac-bar hidden" id="acBar"></div>
+
+        <!-- Trigger Guard for 1-Tap Paste -->
+        <div class="card-block">
+          <div class="row-between">
+            <label class="switch-label">
+              <input type="checkbox" id="chkKeepTrigger" />
+              <span>粘贴时自动保底触发词</span>
+            </label>
+            <select id="pasteMode" class="compact-select">
+              <option value="replace">粘贴替换正文</option>
+              <option value="append">粘贴追加末尾</option>
+            </select>
+          </div>
+          <input type="text" id="triggerInput" class="text-input" placeholder="例如 @hgkstyle（开启上方开关生效）" />
+        </div>
+
+        <!-- Collapsible Negative Prompt -->
+        <div class="collapse-box">
+          <button class="collapse-toggle" id="btnToggleNeg" type="button">
+            <span>🚫 负面提示词 (Negative)</span>
+            <span id="negArrow">展开 ▾</span>
+          </button>
+          <div class="collapse-content hidden" id="negBody">
+            <div class="mini-actions right">
+              <button class="chip-btn" id="btnResetNeg">恢复默认</button>
+              <button class="chip-btn" id="btnClearNeg">清空</button>
+            </div>
+            <textarea id="negPrompt" rows="3" placeholder="CFG=1.0 时通常可留空或填常见坏手词..."></textarea>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Collapsible Sheet 2: LoRA & Parameters -->
+    <section class="bottom-sheet hidden" id="sheetParams" aria-label="LoRA与参数">
+      <div class="sheet-handle-bar" data-close="sheetParams">
+        <div class="sheet-handle"></div>
+        <div class="sheet-header">
+          <span>🎛️ LoRA 与生图参数</span>
+          <button class="text-btn" data-close="sheetParams">收起</button>
+        </div>
+      </div>
+      <div class="sheet-body">
+        <!-- LoRA Section -->
+        <div class="field-head">
+          <label>LoRA 挂载列表</label>
+          <button class="chip-btn primary-chip" id="btnAddLora">+ 添加 LoRA</button>
+        </div>
+        <div id="loraList" class="lora-list"></div>
+
+        <!-- Aspect Presets -->
+        <div class="field-head mt12">
+          <label>画面分辨率 (<span id="resSummary">832 × 1216</span>)</label>
+          <button class="chip-btn" id="btnSwapRes">⇄ 互换横竖</button>
+        </div>
+        <div class="preset-row" id="resPresets">
+          <button class="preset-btn" data-w="832" data-h="1216">竖图 832×1216</button>
+          <button class="preset-btn" data-w="1024" data-h="1024">方图 1024×1024</button>
+          <button class="preset-btn" data-w="1216" data-h="832">横图 1216×832</button>
+          <button class="preset-btn" data-w="768" data-h="1344">壁纸 768×1344</button>
+          <button class="preset-btn" data-w="896" data-h="1152">3:4 896×1152</button>
+        </div>
+        <div class="grid-2 mt8">
+          <div class="input-group">
+            <span>宽 (W)</span>
+            <input type="number" id="widthInput" step="64" min="256" max="2048" />
+          </div>
+          <div class="input-group">
+            <span>高 (H)</span>
+            <input type="number" id="heightInput" step="64" min="256" max="2048" />
+          </div>
+        </div>
+
+        <!-- Core Sampler Params -->
+        <div class="card-block mt12">
+          <div class="slider-row">
+            <span>步数 (Steps): <strong id="stepsVal">10</strong></span>
+            <input type="range" id="stepsRange" min="1" max="50" step="1" />
+          </div>
+          <div class="slider-row">
+            <span>引导 (CFG): <strong id="cfgVal">1.0</strong></span>
+            <input type="range" id="cfgRange" min="1.0" max="12.0" step="0.5" />
+          </div>
+          <div class="grid-2 mt8">
+            <label class="select-group">
+              <span>采样器</span>
+              <select id="samplerSelect"></select>
+            </label>
+            <label class="select-group">
+              <span>调度器</span>
+              <select id="schedulerSelect"></select>
+            </label>
+          </div>
+          <div class="grid-2 mt8">
+            <label class="select-group">
+              <span>每次张数</span>
+              <select id="batchSelect">
+                <option value="1">1 张</option>
+                <option value="2">2 张</option>
+                <option value="4">4 张</option>
+              </select>
+            </label>
+            <div class="select-group">
+              <span>种子 (Seed)</span>
+              <div class="seed-row">
+                <input type="number" id="seedInput" placeholder="随机" />
+                <button class="chip-btn" id="btnLockSeed" title="锁定/随机">🎲</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Collapsible Base Model Section -->
+        <div class="collapse-box mt12">
+          <button class="collapse-toggle" id="btnToggleModel" type="button">
+            <span>🧠 底模设置 (<span id="modelModeLabel">分体模式</span>)</span>
+            <span id="modelArrow">展开 ▾</span>
+          </button>
+          <div class="collapse-content hidden" id="modelBody">
+            <div class="mode-tabs">
+              <button class="mode-tab" id="tabSplit" type="button">分体模式 (Anima/Flux)</button>
+              <button class="mode-tab" id="tabCkpt" type="button">整合包 (Checkpoint)</button>
+            </div>
+            <div id="splitFields" class="mt8">
+              <label class="select-group">
+                <span>主模型 (UNET / Diffusion)</span>
+                <select id="unetSelect"></select>
+              </label>
+              <label class="select-group mt8">
+                <span>文本编码器 (CLIP / Qwen3)</span>
+                <select id="clipSelect"></select>
+              </label>
+              <div class="grid-2 mt8">
+                <label class="select-group">
+                  <span>CLIP 类型</span>
+                  <select id="clipTypeSelect"></select>
+                </label>
+                <label class="select-group">
+                  <span>VAE</span>
+                  <select id="vaeSelect"></select>
+                </label>
+              </div>
+            </div>
+            <div id="ckptFields" class="mt8 hidden">
+              <label class="select-group">
+                <span>大模型 (Checkpoint)</span>
+                <select id="ckptSelect"></select>
+              </label>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Bottom Thumb Bar -->
+    <nav class="bottom-bar" id="bottomBar">
+      <button class="nav-btn" id="btnPromptSheet" type="button">
+        <span class="nav-icon">✏️</span>
+        <span class="nav-label">提示词</span>
+      </button>
+      <button class="nav-btn" id="btnParamsSheet" type="button">
+        <span class="nav-icon">🎛️</span>
+        <span class="nav-label">LoRA/参数</span>
+        <span class="badge hidden" id="loraBadge">0</span>
+      </button>
+      <button class="nav-btn primary-paste" id="btnPasteGen" type="button">
+        <span class="nav-icon">📋</span>
+        <span class="nav-label">粘贴生图</span>
+      </button>
+      <button class="nav-btn accent-gen" id="btnGenerate" type="button">
+        <span class="nav-icon" id="genIcon">✨</span>
+        <span class="nav-label" id="genLabel">生图</span>
+      </button>
+    </nav>
+
+    <!-- Fallback Paste Modal (for iOS / restricted clipboard browsers) -->
+    <div class="modal hidden" id="pasteModal">
+      <div class="modal-card">
+        <div class="modal-title">📋 轻点下方框粘贴，松手即生图</div>
+        <textarea id="pasteFallbackBox" rows="4" placeholder="在这里长按「粘贴」即可自动开始生图..."></textarea>
+        <div class="modal-actions">
+          <button class="chip-btn" id="btnPasteCancel">取消</button>
+          <button class="chip-btn primary-chip" id="btnPasteConfirm">粘贴并生图</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- History Grid Modal -->
+    <div class="modal hidden" id="galleryModal">
+      <div class="modal-card gallery-card">
+        <div class="sheet-header">
+          <span>🖼️ 最近生图记录</span>
+          <button class="text-btn" id="btnCloseGallery">关闭</button>
+        </div>
+        <div class="gallery-grid" id="galleryGrid"></div>
+      </div>
+    </div>
+
+    <!-- Fullscreen Lightbox -->
+    <div class="lightbox hidden" id="lightbox">
+      <img id="lightboxImg" alt="高清大图" />
+      <div class="lightbox-actions">
+        <button class="chip-btn" id="btnLightboxSave">⬇ 保存原图</button>
+        <button class="chip-btn" id="btnLightboxClose">关闭</button>
+      </div>
+    </div>
+
+    <!-- Toast Notification -->
+    <div class="toast hidden" id="toast"></div>
+  </div>
+
+  <script src="/mobile/assets/app.js"></script>
+</body>
+</html>

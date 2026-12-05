@@ -1,0 +1,964 @@
+(() => {
+  const STORAGE_KEY = "comfy_mobile_quickgen_v1";
+  const DEFAULT_NEG = "worst quality, low quality, blurry, watermark, text, bad anatomy, extra fingers";
+
+  const clientId = "mqg-" + Math.random().toString(36).slice(2, 10);
+  let bootstrap = null;
+  let acEntries = [];
+  let recentImages = [];
+  let currentIndex = 0;
+  let isGenerating = false;
+  let activeSheet = null;
+  let ws = null;
+  let touchStartX = 0;
+  let lockSeed = false;
+
+  const state = loadState();
+
+  function loadState() {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (raw) return JSON.parse(raw);
+    } catch (_) {}
+    return {
+      posPrompt: "@hgkstyle, 1girl, solo, smile, closed mouth, white shirt, outdoors, sunlight",
+      negPrompt: DEFAULT_NEG,
+      keepTrigger: true,
+      triggerText: "@hgkstyle",
+      pasteMode: "replace",
+      mode: "auto", // auto | split | ckpt
+      unet: "",
+      clip: "",
+      clipType: "stable_diffusion",
+      vae: "",
+      ckpt: "",
+      width: 832,
+      height: 1216,
+      steps: 10,
+      cfg: 1.0,
+      sampler: "euler",
+      scheduler: "simple",
+      batch: 1,
+      seed: "",
+      loras: [],
+    };
+  }
+
+  function saveState() {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    } catch (_) {}
+  }
+
+  const $ = (id) => document.getElementById(id);
+
+  function showToast(msg, ms = 2200) {
+    const t = $("toast");
+    t.textContent = msg;
+    t.classList.remove("hidden");
+    clearTimeout(t._timer);
+    t._timer = setTimeout(() => t.classList.add("hidden"), ms);
+  }
+
+  function setStatus(mode, text) {
+    const dot = $("statusDot");
+    dot.className = "dot " + mode;
+    $("statusText").textContent = text;
+  }
+
+  function imageUrl(item) {
+    const p = new URLSearchParams({
+      filename: item.filename,
+      subfolder: item.subfolder || "",
+      type: item.type || "output",
+    });
+    return "/view?" + p.toString();
+  }
+
+  function renderMainImage() {
+    const img = $("mainImage");
+    const empty = $("emptyState");
+    const meta = $("imageMeta");
+    const strip = $("filmstrip");
+
+    if (!recentImages.length) {
+      img.classList.remove("visible");
+      empty.classList.remove("hidden");
+      meta.classList.add("hidden");
+      strip.innerHTML = "";
+      return;
+    }
+
+    currentIndex = Math.max(0, Math.min(currentIndex, recentImages.length - 1));
+    const cur = recentImages[currentIndex];
+    const url = imageUrl(cur);
+    img.src = url;
+    img.classList.add("visible");
+    empty.classList.add("hidden");
+    meta.classList.remove("hidden");
+    $("imageIndexText").textContent = `${currentIndex + 1} / ${recentImages.length}`;
+
+    strip.innerHTML = "";
+    recentImages.slice(0, 24).forEach((item, idx) => {
+      const th = document.createElement("img");
+      th.className = "thumb" + (idx === currentIndex ? " active" : "");
+      th.src = imageUrl(item);
+      th.loading = "lazy";
+      th.onclick = () => {
+        currentIndex = idx;
+        renderMainImage();
+      };
+      strip.appendChild(th);
+    });
+  }
+
+  async function refreshRecent(selectFirst = false) {
+    try {
+      const res = await fetch("/mobile/api/recent?limit=30");
+      const data = await res.json();
+      recentImages = data.images || [];
+      if (selectFirst) currentIndex = 0;
+      renderMainImage();
+    } catch (e) {
+      showToast("刷新相册失败");
+    }
+  }
+
+  function fillSelect(sel, items, preferred) {
+    sel.innerHTML = "";
+    const list = items && items.length ? items : ["(无可用模型)"];
+    list.forEach((v) => {
+      const opt = document.createElement("option");
+      opt.value = v;
+      opt.textContent = v;
+      sel.appendChild(opt);
+    });
+    if (preferred && list.includes(preferred)) {
+      sel.value = preferred;
+    } else if (list.length) {
+      sel.value = list[0];
+    }
+    return sel.value;
+  }
+
+  function pickMatch(list, patterns) {
+    if (!list || !list.length) return "";
+    for (const pat of patterns) {
+      const found = list.find((x) => x.toLowerCase().includes(pat));
+      if (found) return found;
+    }
+    return list[0];
+  }
+
+  function initDefaultsFromBootstrap() {
+    if (!bootstrap) return;
+    if (state.mode === "auto") {
+      if (bootstrap.unets.length && (!bootstrap.checkpoints.length || bootstrap.unets.some((u) => u.toLowerCase().includes("anima")))) {
+        state.mode = "split";
+      } else if (bootstrap.checkpoints.length) {
+        state.mode = "ckpt";
+      } else {
+        state.mode = "split";
+      }
+    }
+
+    if (!state.unet || !bootstrap.unets.includes(state.unet)) {
+      state.unet = pickMatch(bootstrap.unets, ["anima-turbo", "anima", "flux"]);
+    }
+    if (!state.clip || !bootstrap.clips.includes(state.clip)) {
+      state.clip = pickMatch(bootstrap.clips, ["qwen_3", "qwen", "t5", "clip"]);
+    }
+    if (!state.vae || !bootstrap.vaes.includes(state.vae)) {
+      state.vae = pickMatch(bootstrap.vaes, ["qwen_image_vae", "ae", "vae"]);
+    }
+    if (!state.ckpt || !bootstrap.checkpoints.includes(state.ckpt)) {
+      state.ckpt = pickMatch(bootstrap.checkpoints, ["xl", "illustrious", "pony"]);
+    }
+    if (!state.clipType || !bootstrap.clip_types.includes(state.clipType)) {
+      state.clipType = bootstrap.clip_types.includes("stable_diffusion")
+        ? "stable_diffusion"
+        : bootstrap.clip_types[0] || "stable_diffusion";
+    }
+    if (!bootstrap.samplers.includes(state.sampler)) {
+      state.sampler = bootstrap.samplers.includes("euler") ? "euler" : bootstrap.samplers[0];
+    }
+    if (!bootstrap.schedulers.includes(state.scheduler)) {
+      state.scheduler = bootstrap.schedulers.includes("simple") ? "simple" : bootstrap.schedulers[0];
+    }
+
+    if (!state.loras.length && bootstrap.loras.length) {
+      const hgkV3 = pickMatch(bootstrap.loras, ["hgk_anima_v3-000012", "hgk_anima_v3", "hgk_anima_v2", "hgk"]);
+      if (hgkV3 && hgkV3.toLowerCase().includes("hgk")) {
+        state.loras.push({ enabled: true, name: hgkV3, strength: 0.9, filter: "" });
+      }
+    }
+    saveState();
+  }
+
+  function renderLoras() {
+    const container = $("loraList");
+    container.innerHTML = "";
+    const allLoras = (bootstrap && bootstrap.loras) || [];
+    let enabledCount = 0;
+
+    state.loras.forEach((slot, idx) => {
+      if (slot.enabled && slot.name) enabledCount += 1;
+      const card = document.createElement("div");
+      card.className = "lora-card";
+
+      const top = document.createElement("div");
+      top.className = "lora-top";
+
+      const chkWrap = document.createElement("label");
+      chkWrap.className = "switch-label";
+      const chk = document.createElement("input");
+      chk.type = "checkbox";
+      chk.checked = !!slot.enabled;
+      chk.onchange = () => {
+        slot.enabled = chk.checked;
+        saveState();
+        updateLoraBadge();
+      };
+      const lbl = document.createElement("span");
+      lbl.textContent = `LoRA ${idx + 1}`;
+      chkWrap.append(chk, lbl);
+
+      const delBtn = document.createElement("button");
+      delBtn.className = "chip-btn";
+      delBtn.textContent = "删除";
+      delBtn.onclick = () => {
+        state.loras.splice(idx, 1);
+        saveState();
+        renderLoras();
+      };
+      top.append(chkWrap, delBtn);
+
+      const search = document.createElement("input");
+      search.type = "text";
+      search.className = "text-input lora-search";
+      search.placeholder = "输入关键词筛选 LoRA...";
+      search.value = slot.filter || "";
+
+      const sel = document.createElement("select");
+      const populateSel = () => {
+        const kw = (slot.filter || "").trim().toLowerCase();
+        const filtered = kw ? allLoras.filter((x) => x.toLowerCase().includes(kw)) : allLoras;
+        const list = filtered.length ? filtered : allLoras;
+        fillSelect(sel, list, slot.name);
+        if (list.includes(sel.value)) slot.name = sel.value;
+      };
+      populateSel();
+
+      search.oninput = () => {
+        slot.filter = search.value;
+        populateSel();
+        saveState();
+      };
+      sel.onchange = () => {
+        slot.name = sel.value;
+        saveState();
+      };
+
+      const sliderWrap = document.createElement("div");
+      sliderWrap.className = "slider-row mt8";
+      const sLabel = document.createElement("span");
+      const sVal = document.createElement("strong");
+      sVal.textContent = Number(slot.strength).toFixed(2);
+      sLabel.append("强度: ", sVal);
+      const rng = document.createElement("input");
+      rng.type = "range";
+      rng.min = "0";
+      rng.max = "2";
+      rng.step = "0.05";
+      rng.value = slot.strength;
+      rng.oninput = () => {
+        slot.strength = parseFloat(rng.value);
+        sVal.textContent = slot.strength.toFixed(2);
+        saveState();
+      };
+      sliderWrap.append(sLabel, rng);
+
+      card.append(top, search, sel, sliderWrap);
+      container.appendChild(card);
+    });
+
+    updateLoraBadge(enabledCount);
+  }
+
+  function updateLoraBadge(countOverride) {
+    const count =
+      typeof countOverride === "number"
+        ? countOverride
+        : state.loras.filter((s) => s.enabled && s.name).length;
+    const badge = $("loraBadge");
+    badge.textContent = String(count);
+    badge.classList.toggle("hidden", count === 0);
+  }
+
+  function syncUIFromState() {
+    $("posPrompt").value = state.posPrompt;
+    $("negPrompt").value = state.negPrompt;
+    $("chkKeepTrigger").checked = !!state.keepTrigger;
+    $("triggerInput").value = state.triggerText || "";
+    $("pasteMode").value = state.pasteMode || "replace";
+
+    $("widthInput").value = state.width;
+    $("heightInput").value = state.height;
+    $("resSummary").textContent = `${state.width} × ${state.height}`;
+    document.querySelectorAll("#resPresets .preset-btn").forEach((b) => {
+      const match = Number(b.dataset.w) === Number(state.width) && Number(b.dataset.h) === Number(state.height);
+      b.classList.toggle("active", match);
+    });
+
+    $("stepsRange").value = state.steps;
+    $("stepsVal").textContent = String(state.steps);
+    $("cfgRange").value = state.cfg;
+    $("cfgVal").textContent = Number(state.cfg).toFixed(1);
+    $("batchSelect").value = String(state.batch || 1);
+    $("seedInput").value = state.seed || "";
+
+    if (bootstrap) {
+      fillSelect($("samplerSelect"), bootstrap.samplers, state.sampler);
+      fillSelect($("schedulerSelect"), bootstrap.schedulers, state.scheduler);
+      fillSelect($("unetSelect"), bootstrap.unets, state.unet);
+      fillSelect($("clipSelect"), bootstrap.clips, state.clip);
+      fillSelect($("clipTypeSelect"), bootstrap.clip_types, state.clipType);
+      fillSelect($("vaeSelect"), bootstrap.vaes, state.vae);
+      fillSelect($("ckptSelect"), bootstrap.checkpoints, state.ckpt);
+    }
+
+    const isSplit = state.mode !== "ckpt";
+    $("tabSplit").classList.toggle("active", isSplit);
+    $("tabCkpt").classList.toggle("active", !isSplit);
+    $("splitFields").classList.toggle("hidden", !isSplit);
+    $("ckptFields").classList.toggle("hidden", isSplit);
+    $("modelModeLabel").textContent = isSplit ? "分体模式" : "整合包";
+
+    renderLoras();
+  }
+
+  function toggleSheet(targetId) {
+    const sheets = ["sheetPrompt", "sheetParams"];
+    const next = activeSheet === targetId ? null : targetId;
+    activeSheet = next;
+    sheets.forEach((id) => $(id).classList.toggle("hidden", id !== next));
+    $("sheetBackdrop").classList.toggle("hidden", !next);
+    $("btnPromptSheet").classList.toggle("active-sheet", next === "sheetPrompt");
+    $("btnParamsSheet").classList.toggle("active-sheet", next === "sheetParams");
+  }
+
+  function buildPromptGraph() {
+    const seedVal =
+      lockSeed && state.seed !== "" && !isNaN(Number(state.seed))
+        ? Number(state.seed)
+        : Math.floor(Math.random() * 2 ** 32);
+
+    if (!lockSeed) {
+      state.seed = String(seedVal);
+      $("seedInput").value = state.seed;
+      saveState();
+    }
+
+    const activeLoras = state.loras.filter((l) => l.enabled && l.name);
+    const graph = {};
+    let nextId = 1;
+    const alloc = () => String(nextId++);
+
+    let modelRef = null;
+    let clipRef = null;
+    let vaeRef = null;
+
+    if (state.mode === "ckpt" && bootstrap && bootstrap.checkpoints.length) {
+      const ckptId = alloc();
+      graph[ckptId] = {
+        class_type: "CheckpointLoaderSimple",
+        inputs: { ckpt_name: state.ckpt },
+      };
+      modelRef = [ckptId, 0];
+      clipRef = [ckptId, 1];
+      vaeRef = [ckptId, 2];
+
+      for (const lora of activeLoras) {
+        const lid = alloc();
+        graph[lid] = {
+          class_type: "LoraLoader",
+          inputs: {
+            model: modelRef,
+            clip: clipRef,
+            lora_name: lora.name,
+            strength_model: Number(lora.strength),
+            strength_clip: Number(lora.strength),
+          },
+        };
+        modelRef = [lid, 0];
+        clipRef = [lid, 1];
+      }
+    } else {
+      const unetId = alloc();
+      graph[unetId] = {
+        class_type: "UNETLoader",
+        inputs: { unet_name: state.unet, weight_dtype: "default" },
+      };
+      const clipId = alloc();
+      graph[clipId] = {
+        class_type: "CLIPLoader",
+        inputs: {
+          clip_name: state.clip,
+          type: state.clipType || "stable_diffusion",
+          device: "default",
+        },
+      };
+      const vaeId = alloc();
+      graph[vaeId] = {
+        class_type: "VAELoader",
+        inputs: { vae_name: state.vae },
+      };
+
+      modelRef = [unetId, 0];
+      clipRef = [clipId, 0];
+      vaeRef = [vaeId, 0];
+
+      const useModelOnly = bootstrap ? bootstrap.has_lora_model_only !== false : true;
+      for (const lora of activeLoras) {
+        const lid = alloc();
+        if (useModelOnly) {
+          graph[lid] = {
+            class_type: "LoraLoaderModelOnly",
+            inputs: {
+              model: modelRef,
+              lora_name: lora.name,
+              strength_model: Number(lora.strength),
+            },
+          };
+          modelRef = [lid, 0];
+        } else {
+          graph[lid] = {
+            class_type: "LoraLoader",
+            inputs: {
+              model: modelRef,
+              clip: clipRef,
+              lora_name: lora.name,
+              strength_model: Number(lora.strength),
+              strength_clip: Number(lora.strength),
+            },
+          };
+          modelRef = [lid, 0];
+          clipRef = [lid, 1];
+        }
+      }
+    }
+
+    const posId = alloc();
+    graph[posId] = {
+      class_type: "CLIPTextEncode",
+      inputs: { text: state.posPrompt || "", clip: clipRef },
+    };
+
+    const negId = alloc();
+    graph[negId] = {
+      class_type: "CLIPTextEncode",
+      inputs: { text: state.negPrompt || "", clip: clipRef },
+    };
+
+    const latentId = alloc();
+    graph[latentId] = {
+      class_type: "EmptyLatentImage",
+      inputs: {
+        width: Number(state.width) || 832,
+        height: Number(state.height) || 1216,
+        batch_size: Number(state.batch) || 1,
+      },
+    };
+
+    const samplerId = alloc();
+    graph[samplerId] = {
+      class_type: "KSampler",
+      inputs: {
+        model: modelRef,
+        positive: [posId, 0],
+        negative: [negId, 0],
+        latent_image: [latentId, 0],
+        seed: seedVal,
+        steps: Number(state.steps) || 10,
+        cfg: Number(state.cfg) || 1.0,
+        sampler_name: state.sampler || "euler",
+        scheduler: state.scheduler || "simple",
+        denoise: 1.0,
+      },
+    };
+
+    const decodeId = alloc();
+    graph[decodeId] = {
+      class_type: "VAEDecode",
+      inputs: { samples: [samplerId, 0], vae: vaeRef },
+    };
+
+    const saveId = alloc();
+    graph[saveId] = {
+      class_type: "SaveImage",
+      inputs: { filename_prefix: "MobileQuickGen", images: [decodeId, 0] },
+    };
+
+    return graph;
+  }
+
+  function setGeneratingUI(running) {
+    isGenerating = running;
+    const btn = $("btnGenerate");
+    btn.classList.toggle("running", running);
+    $("genIcon").textContent = running ? "⏹" : "✨";
+    $("genLabel").textContent = running ? "停止" : "生图";
+    $("progressWrap").classList.toggle("hidden", !running);
+    if (!running) {
+      $("progressFill").style.width = "0%";
+      $("livePreview").classList.add("hidden");
+    }
+  }
+
+  async function triggerGenerate() {
+    if (isGenerating) {
+      try {
+        await fetch("/interrupt", { method: "POST" });
+        showToast("已发送停止信号");
+      } catch (_) {}
+      return;
+    }
+
+    if (!bootstrap) {
+      showToast("模型列表还没加载完");
+      return;
+    }
+
+    const promptGraph = buildPromptGraph();
+    setGeneratingUI(true);
+    setStatus("busy", "排队生图中...");
+
+    try {
+      const res = await fetch("/prompt", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ prompt: promptGraph, client_id: clientId }),
+      });
+      const data = await res.json();
+      if (!res.ok || data.error || (data.node_errors && Object.keys(data.node_errors).length)) {
+        setGeneratingUI(false);
+        setStatus("error", "参数或节点有误");
+        showToast("提交失败：" + (data.error?.message || "请检查底模/LoRA设置"), 3500);
+        return;
+      }
+      toggleSheet(null);
+    } catch (e) {
+      setGeneratingUI(false);
+      setStatus("error", "网络提交失败");
+      showToast("网络提交失败");
+    }
+  }
+
+  function applyPastedText(rawText) {
+    const incoming = (rawText || "").trim();
+    if (!incoming) return false;
+
+    let result = incoming;
+    if (state.pasteMode === "append" && state.posPrompt.trim()) {
+      const base = state.posPrompt.trim().replace(/,\s*$/, "");
+      result = base + ", " + incoming;
+    }
+
+    const trig = (state.triggerText || "").trim();
+    if (state.keepTrigger && trig) {
+      const lowerRes = result.toLowerCase();
+      const lowerTrig = trig.toLowerCase();
+      if (!lowerRes.includes(lowerTrig)) {
+        result = `${trig}, ${result}`;
+      }
+    }
+
+    state.posPrompt = result;
+    $("posPrompt").value = result;
+    saveState();
+    return true;
+  }
+
+  async function handlePasteAndGenerate() {
+    if (isGenerating) {
+      showToast("正在生图中，请稍等或先点停止");
+      return;
+    }
+    if (navigator.clipboard && navigator.clipboard.readText) {
+      try {
+        const clipText = await navigator.clipboard.readText();
+        if (applyPastedText(clipText)) {
+          showToast("已粘贴提示词，开始生图");
+          triggerGenerate();
+          return;
+        }
+      } catch (_) {
+        // Fallback to modal for iOS Safari or blocked clipboard
+      }
+    }
+    openPasteModal();
+  }
+
+  function openPasteModal() {
+    const modal = $("pasteModal");
+    const box = $("pasteFallbackBox");
+    box.value = "";
+    modal.classList.remove("hidden");
+    setTimeout(() => box.focus(), 60);
+  }
+
+  function closePasteModal() {
+    $("pasteModal").classList.add("hidden");
+  }
+
+  function connectWS() {
+    const proto = location.protocol === "https:" ? "wss:" : "ws:";
+    ws = new WebSocket(`${proto}//${location.host}/ws?client_id=${encodeURIComponent(clientId)}`);
+    ws.binaryType = "arraybuffer";
+
+    ws.onopen = () => {
+      if (!isGenerating) setStatus("online", "已连接 · 就绪");
+    };
+    ws.onclose = () => {
+      setStatus("error", "连接断开，重连中...");
+      setTimeout(connectWS, 2500);
+    };
+    ws.onmessage = (ev) => {
+      if (typeof ev.data !== "string") {
+        // Binary latent preview (8-byte header)
+        if (ev.data.byteLength > 8 && isGenerating) {
+          const view = new DataView(ev.data);
+          const type = view.getUint32(0);
+          if (type === 1 || type === 2) {
+            const fmt = view.getUint32(4) === 2 ? "image/png" : "image/jpeg";
+            const blob = new Blob([ev.data.slice(8)], { type: fmt });
+            const url = URL.createObjectURL(blob);
+            const lp = $("livePreview");
+            if (lp._oldUrl) URL.revokeObjectURL(lp._oldUrl);
+            lp._oldUrl = url;
+            lp.src = url;
+            lp.classList.remove("hidden");
+          }
+        }
+        return;
+      }
+
+      let msg;
+      try {
+        msg = JSON.parse(ev.data);
+      } catch (_) {
+        return;
+      }
+
+      if (msg.type === "progress" && msg.data) {
+        const { value, max } = msg.data;
+        const pct = max ? Math.round((value / max) * 100) : 0;
+        $("progressFill").style.width = `${pct}%`;
+        setStatus("busy", `出图中 ${value}/${max} (${pct}%)`);
+      } else if (msg.type === "executing" && msg.data) {
+        if (msg.data.node === null && isGenerating) {
+          setGeneratingUI(false);
+          setStatus("online", "出图完成！");
+          refreshRecent(true);
+        }
+      } else if (msg.type === "executed" && msg.data && msg.data.output && msg.data.output.images) {
+        const imgs = msg.data.output.images;
+        if (imgs.length) {
+          recentImages = imgs.concat(
+            recentImages.filter((x) => x.filename !== imgs[0].filename)
+          );
+          currentIndex = 0;
+          renderMainImage();
+        }
+      } else if (msg.type === "execution_error") {
+        setGeneratingUI(false);
+        setStatus("error", "执行报错");
+        showToast("后端执行报错：" + (msg.data?.exception_message || "请检查参数"), 4000);
+      }
+    };
+  }
+
+  async function loadAutocomplete() {
+    if (!bootstrap || !bootstrap.has_autocomplete) return;
+    try {
+      const res = await fetch("/pysssss/autocomplete");
+      if (!res.ok) return;
+      const text = await res.text();
+      acEntries = text
+        .split(/\r?\n/)
+        .slice(0, 35000)
+        .map((line) => {
+          const cols = line.split(",");
+          const tag = (cols[0] || "").trim();
+          const label = cols[1] && !/^\d+$/.test(cols[1].trim()) ? cols[1].trim() : tag;
+          return { tag, label, lower: (tag + " " + label).toLowerCase() };
+        })
+        .filter((x) => x.tag);
+    } catch (_) {}
+  }
+
+  function updateAutocomplete() {
+    const bar = $("acBar");
+    if (!acEntries.length) {
+      bar.classList.add("hidden");
+      return;
+    }
+    const ta = $("posPrompt");
+    const pos = ta.selectionStart || ta.value.length;
+    const before = ta.value.slice(0, pos);
+    const seg = before.split(/[,\n]/).pop().trim().toLowerCase();
+    if (seg.length < 2) {
+      bar.classList.add("hidden");
+      return;
+    }
+    const matches = acEntries.filter((e) => e.lower.includes(seg)).slice(0, 12);
+    if (!matches.length) {
+      bar.classList.add("hidden");
+      return;
+    }
+    bar.innerHTML = "";
+    matches.forEach((m) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "ac-item";
+      btn.textContent = m.label;
+      btn.onclick = () => {
+        const prefix = before.slice(0, before.length - before.split(/[,\n]/).pop().length);
+        const after = ta.value.slice(pos);
+        const sep = prefix && !prefix.endsWith(" ") && !prefix.endsWith(",") ? " " : "";
+        const nextVal = prefix + sep + m.tag + ", " + after.replace(/^\s*,?\s*/, "");
+        ta.value = nextVal;
+        state.posPrompt = nextVal;
+        saveState();
+        bar.classList.add("hidden");
+        ta.focus();
+      };
+      bar.appendChild(btn);
+    });
+    bar.classList.remove("hidden");
+  }
+
+  function bindEvents() {
+    $("btnPromptSheet").onclick = () => toggleSheet("sheetPrompt");
+    $("btnParamsSheet").onclick = () => toggleSheet("sheetParams");
+    $("sheetBackdrop").onclick = () => toggleSheet(null);
+    document.querySelectorAll("[data-close]").forEach((el) => {
+      el.onclick = () => toggleSheet(null);
+    });
+
+    $("btnPasteGen").onclick = handlePasteAndGenerate;
+    $("btnGenerate").onclick = triggerGenerate;
+    $("btnRefresh").onclick = () => refreshRecent(true);
+
+    $("btnSaveImg").onclick = () => {
+      if (!recentImages.length) return showToast("还没有可保存的图片");
+      const cur = recentImages[currentIndex];
+      const a = document.createElement("a");
+      a.href = imageUrl(cur);
+      a.download = cur.filename;
+      a.click();
+    };
+
+    $("btnGallery").onclick = () => {
+      const grid = $("galleryGrid");
+      grid.innerHTML = "";
+      recentImages.forEach((item, idx) => {
+        const im = document.createElement("img");
+        im.className = "gallery-item";
+        im.src = imageUrl(item);
+        im.loading = "lazy";
+        im.onclick = () => {
+          currentIndex = idx;
+          renderMainImage();
+          $("galleryModal").classList.add("hidden");
+        };
+        grid.appendChild(im);
+      });
+      $("galleryModal").classList.remove("hidden");
+    };
+    $("btnCloseGallery").onclick = () => $("galleryModal").classList.add("hidden");
+
+    $("mainImage").onclick = () => {
+      if (!recentImages.length) return;
+      $("lightboxImg").src = imageUrl(recentImages[currentIndex]);
+      $("lightbox").classList.remove("hidden");
+    };
+    $("btnLightboxClose").onclick = () => $("lightbox").classList.add("hidden");
+    $("btnLightboxSave").onclick = () => $("btnSaveImg").click();
+
+    // Swipe Left/Right on Main Image
+    const wrap = $("imageWrap");
+    wrap.addEventListener("touchstart", (e) => {
+      if (e.touches.length === 1) touchStartX = e.touches[0].clientX;
+    }, { passive: true });
+    wrap.addEventListener("touchend", (e) => {
+      if (!recentImages.length || e.changedTouches.length !== 1) return;
+      const dx = e.changedTouches[0].clientX - touchStartX;
+      if (Math.abs(dx) > 48) {
+        if (dx < 0 && currentIndex < recentImages.length - 1) currentIndex += 1;
+        else if (dx > 0 && currentIndex > 0) currentIndex -= 1;
+        renderMainImage();
+      }
+    }, { passive: true });
+
+    // Prompts Sheet Inputs
+    $("posPrompt").oninput = (e) => {
+      state.posPrompt = e.target.value;
+      saveState();
+      updateAutocomplete();
+    };
+    $("negPrompt").oninput = (e) => {
+      state.negPrompt = e.target.value;
+      saveState();
+    };
+    $("chkKeepTrigger").onchange = (e) => {
+      state.keepTrigger = e.target.checked;
+      saveState();
+    };
+    $("triggerInput").oninput = (e) => {
+      state.triggerText = e.target.value;
+      saveState();
+    };
+    $("pasteMode").onchange = (e) => {
+      state.pasteMode = e.target.value;
+      saveState();
+    };
+    $("btnPasteToPos").onclick = async () => {
+      if (navigator.clipboard && navigator.clipboard.readText) {
+        try {
+          const t = await navigator.clipboard.readText();
+          if (applyPastedText(t)) return showToast("已填入正面提示词");
+        } catch (_) {}
+      }
+      showToast("请直接在框内长按粘贴");
+    };
+    $("btnClearPos").onclick = () => {
+      state.posPrompt = "";
+      $("posPrompt").value = "";
+      saveState();
+    };
+    $("btnResetNeg").onclick = () => {
+      state.negPrompt = DEFAULT_NEG;
+      $("negPrompt").value = DEFAULT_NEG;
+      saveState();
+    };
+    $("btnClearNeg").onclick = () => {
+      state.negPrompt = "";
+      $("negPrompt").value = "";
+      saveState();
+    };
+    $("btnToggleNeg").onclick = () => {
+      const body = $("negBody");
+      const hidden = body.classList.toggle("hidden");
+      $("negArrow").textContent = hidden ? "展开 ▾" : "收起 ▴";
+    };
+
+    // Params Sheet Inputs
+    $("btnAddLora").onclick = () => {
+      const all = (bootstrap && bootstrap.loras) || [];
+      state.loras.push({ enabled: true, name: all[0] || "", strength: 0.8, filter: "" });
+      saveState();
+      renderLoras();
+    };
+    document.querySelectorAll("#resPresets .preset-btn").forEach((btn) => {
+      btn.onclick = () => {
+        state.width = Number(btn.dataset.w);
+        state.height = Number(btn.dataset.h);
+        saveState();
+        syncUIFromState();
+      };
+    });
+    $("btnSwapRes").onclick = () => {
+      const tmp = state.width;
+      state.width = state.height;
+      state.height = tmp;
+      saveState();
+      syncUIFromState();
+    };
+    $("widthInput").onchange = (e) => {
+      state.width = Number(e.target.value) || 832;
+      saveState();
+      syncUIFromState();
+    };
+    $("heightInput").onchange = (e) => {
+      state.height = Number(e.target.value) || 1216;
+      saveState();
+      syncUIFromState();
+    };
+    $("stepsRange").oninput = (e) => {
+      state.steps = Number(e.target.value);
+      $("stepsVal").textContent = String(state.steps);
+      saveState();
+    };
+    $("cfgRange").oninput = (e) => {
+      state.cfg = parseFloat(e.target.value);
+      $("cfgVal").textContent = state.cfg.toFixed(1);
+      saveState();
+    };
+    $("samplerSelect").onchange = (e) => { state.sampler = e.target.value; saveState(); };
+    $("schedulerSelect").onchange = (e) => { state.scheduler = e.target.value; saveState(); };
+    $("batchSelect").onchange = (e) => { state.batch = Number(e.target.value); saveState(); };
+    $("seedInput").onchange = (e) => {
+      state.seed = e.target.value;
+      lockSeed = !!state.seed;
+      $("btnLockSeed").textContent = lockSeed ? "🔒" : "🎲";
+      saveState();
+    };
+    $("btnLockSeed").onclick = () => {
+      lockSeed = !lockSeed;
+      $("btnLockSeed").textContent = lockSeed ? "🔒" : "🎲";
+      showToast(lockSeed ? "已锁定当前种子" : "已切回随机种子");
+    };
+
+    $("btnToggleModel").onclick = () => {
+      const body = $("modelBody");
+      const hidden = body.classList.toggle("hidden");
+      $("modelArrow").textContent = hidden ? "展开 ▾" : "收起 ▴";
+    };
+    $("tabSplit").onclick = () => { state.mode = "split"; saveState(); syncUIFromState(); };
+    $("tabCkpt").onclick = () => { state.mode = "ckpt"; saveState(); syncUIFromState(); };
+    $("unetSelect").onchange = (e) => { state.unet = e.target.value; saveState(); };
+    $("clipSelect").onchange = (e) => { state.clip = e.target.value; saveState(); };
+    $("clipTypeSelect").onchange = (e) => { state.clipType = e.target.value; saveState(); };
+    $("vaeSelect").onchange = (e) => { state.vae = e.target.value; saveState(); };
+    $("ckptSelect").onchange = (e) => { state.ckpt = e.target.value; saveState(); };
+
+    // Fallback Paste Modal
+    $("pasteFallbackBox").addEventListener("paste", () => {
+      setTimeout(() => {
+        const val = $("pasteFallbackBox").value;
+        if (applyPastedText(val)) {
+          closePasteModal();
+          triggerGenerate();
+        }
+      }, 30);
+    });
+    $("btnPasteConfirm").onclick = () => {
+      if (applyPastedText($("pasteFallbackBox").value)) {
+        closePasteModal();
+        triggerGenerate();
+      } else {
+        showToast("框里还是空的");
+      }
+    };
+    $("btnPasteCancel").onclick = closePasteModal;
+  }
+
+  async function init() {
+    bindEvents();
+    connectWS();
+    try {
+      const res = await fetch("/mobile/api/bootstrap");
+      bootstrap = await res.json();
+      initDefaultsFromBootstrap();
+      syncUIFromState();
+      loadAutocomplete();
+    } catch (e) {
+      setStatus("error", "初始化失败");
+      showToast("无法读取 ComfyUI 模型列表");
+    }
+    await refreshRecent(true);
+  }
+
+  init();
+})();
