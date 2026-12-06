@@ -896,10 +896,14 @@
       btn.className = "ac-item";
       btn.textContent = m.label;
       btn.onclick = () => {
+        const escapeTagParens = (t) => (!t || t.startsWith("<lora:")) ? t : t.replace(/\\([()])/g, "$1").replace(/([()])/g, "\\$1");
+        const safeTag = escapeTagParens(m.tag);
         const prefix = before.slice(0, before.length - before.split(/[,\n]/).pop().length);
         const after = ta.value.slice(pos);
         const sep = prefix && !prefix.endsWith(" ") && !prefix.endsWith(",") ? " " : "";
-        const nextVal = prefix + sep + m.tag + ", " + after.replace(/^\s*,?\s*/, "");
+        const cleanAfter = after.replace(/^[ \t]*,?[ \t]*/, "");
+        const insert = cleanAfter.startsWith("\n") || cleanAfter.startsWith("\r\n") ? safeTag + "," : safeTag + ", ";
+        const nextVal = prefix + sep + insert + cleanAfter;
         ta.value = nextVal;
         state.posPrompt = nextVal;
         saveState();
