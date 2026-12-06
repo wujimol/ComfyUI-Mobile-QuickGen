@@ -351,6 +351,46 @@
     $("btnParamsSheet").classList.toggle("active-sheet", next === "sheetParams");
   }
 
+  function resolveLoraName(rawName) {
+    const all = (bootstrap && bootstrap.loras) || [];
+    const q = (rawName || "").trim();
+    if (!q || !all.length) return null;
+    const ql = q.toLowerCase();
+    let hit = all.find((x) => x.toLowerCase() === ql);
+    if (hit) return hit;
+    const stripExt = (s) => s.replace(/\.(safetensors|ckpt|pt)$/i, "").toLowerCase();
+    const baseOf = (s) => stripExt(s.split(/[\\/]/).pop());
+    const qStem = baseOf(q);
+    hit = all.find((x) => stripExt(x) === stripExt(q) || baseOf(x) === qStem);
+    if (hit) return hit;
+    return all.find((x) => x.toLowerCase().includes(ql)) || null;
+  }
+
+  function extractPromptLoras(text) {
+    const found = [];
+    const missing = [];
+    const re = /<lora:([^:>]+)(?::([+-]?\d*\.?\d+))?(?::([+-]?\d*\.?\d+))?>/gi;
+    const cleanedRaw = (text || "").replace(re, (_, rawName, w1, w2) => {
+      const matched = resolveLoraName(rawName);
+      const strength = w1 !== undefined ? parseFloat(w1) : 1.0;
+      const clipStr = w2 !== undefined ? parseFloat(w2) : strength;
+      if (matched) {
+        if (!isNaN(strength) && strength !== 0) {
+          found.push({ name: matched, strength, clipStrength: isNaN(clipStr) ? strength : clipStr });
+        }
+      } else {
+        missing.push(rawName.trim());
+      }
+      return "";
+    });
+    const cleaned = cleanedRaw
+      .replace(/^[ \t]*,[ \t]*/gm, "")
+      .replace(/,[ \t]*,/g, ",")
+      .replace(/[ \t]{2,}/g, " ")
+      .trim();
+    return { cleaned, found, missing };
+  }
+
   function buildPromptGraph() {
     const seedVal =
       lockSeed && state.seed !== "" && !isNaN(Number(state.seed))
@@ -363,7 +403,15 @@
       saveState();
     }
 
-    const activeLoras = state.loras.filter((l) => l.enabled && l.name);
+    const { cleaned: posClean, found: promptLoras, missing: missingLoras } = extractPromptLoras(state.posPrompt || "");
+    if (missingLoras.length) showToast("未找到 LoRA: " + missingLoras.join(", "), 3500);
+
+    const loraMap = new Map();
+    state.loras
+      .filter((l) => l.enabled && l.name)
+      .forEach((l) => loraMap.set(l.name, { name: l.name, strength: Number(l.strength), clipStrength: Number(l.strength) }));
+    promptLoras.forEach((l) => loraMap.set(l.name, l));
+    const activeLoras = Array.from(loraMap.values());
     const graph = {};
     let nextId = 1;
     const alloc = () => String(nextId++);
@@ -443,7 +491,7 @@
               clip: clipRef,
               lora_name: lora.name,
               strength_model: Number(lora.strength),
-              strength_clip: Number(lora.strength),
+              strength_clip: Number(lora.clipStrength ?? lora.strength),
             },
           };
           modelRef = [lid, 0];
@@ -455,7 +503,7 @@
     const posId = alloc();
     graph[posId] = {
       class_type: "CLIPTextEncode",
-      inputs: { text: state.posPrompt || "", clip: clipRef },
+      inputs: { text: posClean, clip: clipRef },
     };
 
     const negId = alloc();
@@ -816,19 +864,27 @@
 
   function updateAutocomplete() {
     const bar = $("acBar");
-    if (!acEntries.length) {
-      bar.classList.add("hidden");
-      return;
-    }
     const ta = $("posPrompt");
     const pos = ta.selectionStart || ta.value.length;
     const before = ta.value.slice(0, pos);
-    const seg = before.split(/[,\n]/).pop().trim().toLowerCase();
-    if (seg.length < 2) {
-      bar.classList.add("hidden");
-      return;
+    const segRaw = before.split(/[,\n]/).pop().trim();
+    const seg = segRaw.toLowerCase();
+
+    const loraMatch = segRaw.match(/^<l(?:o(?:r(?:a(?::([^>]*))?)?)?)?$/i);
+    let matches = [];
+    if (loraMatch && bootstrap && bootstrap.loras && bootstrap.loras.length) {
+      const kw = (loraMatch[1] || "").trim().toLowerCase();
+      matches = bootstrap.loras
+        .filter((n) => !kw || n.toLowerCase().includes(kw))
+        .slice(0, 12)
+        .map((n) => {
+          const stem = n.replace(/\.(safetensors|ckpt|pt)$/i, "").split(/[\\/]/).pop();
+          return { tag: `<lora:${stem}:0.9>`, label: `LoRA: ${stem}` };
+        });
+    } else if (acEntries.length && seg.length >= 2) {
+      matches = acEntries.filter((e) => e.lower.includes(seg)).slice(0, 12);
     }
-    const matches = acEntries.filter((e) => e.lower.includes(seg)).slice(0, 12);
+
     if (!matches.length) {
       bar.classList.add("hidden");
       return;
