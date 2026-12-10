@@ -22,13 +22,20 @@
   function loadState() {
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
-      if (raw) return JSON.parse(raw);
+      if (raw) {
+        const saved = JSON.parse(raw);
+        if (typeof saved.fixedPastePrompt !== "string") {
+          saved.fixedPastePrompt = saved.keepTrigger ? (saved.triggerText || "") : "";
+        }
+        delete saved.keepTrigger;
+        delete saved.triggerText;
+        return saved;
+      }
     } catch (_) {}
     return {
       posPrompt: "@hgkstyle, 1girl, solo, smile, closed mouth, white shirt, outdoors, sunlight",
       negPrompt: DEFAULT_NEG,
-      keepTrigger: true,
-      triggerText: "@hgkstyle",
+      fixedPastePrompt: "",
       pasteMode: "replace",
       mode: "auto", // auto | split | ckpt
       unet: "",
@@ -302,8 +309,7 @@
   function syncUIFromState() {
     $("posPrompt").value = state.posPrompt;
     $("negPrompt").value = state.negPrompt;
-    $("chkKeepTrigger").checked = !!state.keepTrigger;
-    $("triggerInput").value = state.triggerText || "";
+    $("fixedPastePrompt").value = state.fixedPastePrompt || "";
     $("pasteMode").value = state.pasteMode || "replace";
 
     $("widthInput").value = state.width;
@@ -723,12 +729,12 @@
       result = base + ", " + incoming;
     }
 
-    const trig = (state.triggerText || "").trim();
-    if (state.keepTrigger && trig) {
-      const lowerRes = result.toLowerCase();
-      const lowerTrig = trig.toLowerCase();
-      if (!lowerRes.includes(lowerTrig)) {
-        result = `${trig}, ${result}`;
+    const fixed = state.fixedPastePrompt.trim().replace(/[,，]+$/, "").trim();
+    if (fixed) {
+      const normalize = (text) => text.toLowerCase().replace(/\s*[,，\r\n]+\s*/g, ", ").replace(/\s+/g, " ");
+      const delimitedResult = ", " + normalize(result) + ", ";
+      if (!delimitedResult.includes(", " + normalize(fixed) + ", ")) {
+        result = fixed + ", " + result;
       }
     }
 
@@ -988,12 +994,8 @@
       state.negPrompt = e.target.value;
       saveState();
     };
-    $("chkKeepTrigger").onchange = (e) => {
-      state.keepTrigger = e.target.checked;
-      saveState();
-    };
-    $("triggerInput").oninput = (e) => {
-      state.triggerText = e.target.value;
+    $("fixedPastePrompt").oninput = (e) => {
+      state.fixedPastePrompt = e.target.value;
       saveState();
     };
     $("pasteMode").onchange = (e) => {
