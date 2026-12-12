@@ -127,6 +127,11 @@
         </div>
       </div>
       <div class="sheet-body">
+        <div class="mode-tabs hidden" id="modelProfiles" role="group" aria-label="模型预设" style="margin-bottom:12px">
+          <button type="button" class="mode-tab" id="profileAnima">Anima</button>
+          <button type="button" class="mode-tab" id="profileMoss">MOSS · 8 步</button>
+        </div>
+
         <!-- LoRA Section -->
         <div class="field-head">
           <label>LoRA 挂载列表</label>
@@ -204,7 +209,7 @@
           </button>
           <div class="collapse-content hidden" id="modelBody">
             <div class="mode-tabs">
-              <button class="mode-tab" id="tabSplit" type="button">分体模式 (Anima/Flux)</button>
+              <button class="mode-tab" id="tabSplit" type="button">分体模式</button>
               <button class="mode-tab" id="tabCkpt" type="button">整合包 (Checkpoint)</button>
             </div>
             <div id="splitFields" class="mt8">
@@ -246,7 +251,7 @@
       </button>
       <button class="nav-btn" id="btnParamsSheet" type="button">
         <span class="nav-icon">🎛️</span>
-        <span class="nav-label">LoRA/参数</span>
+        <span class="nav-label" id="paramsLabel">LoRA/参数</span>
         <span class="badge hidden" id="loraBadge">0</span>
       </button>
       <button class="nav-btn primary-paste" id="btnPasteGen" type="button">
@@ -295,6 +300,6 @@
     <div class="toast hidden" id="toast"></div>
   </div>
 
-  <script src="/mobile/assets/app.js?v=1.4"></script>
+  <script src="/mobile/assets/app.js?v=1.5-moss"></script>
 </body>
 </html>

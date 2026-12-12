@@ -1,5 +1,12 @@
 (() => {
   const STORAGE_KEY = "comfy_mobile_quickgen_v1";
+  const MOSS = {
+    mode: "split", unet: "moss_image_base_bf16.safetensors",
+    clip: "qwen3.5_9b_int8_convrot.safetensors", clipType: "moss_image", vae: "flux2-vae_small.safetensors",
+  };
+  const TURBO = "moss_image_base_8step_turbo_lora_v1a.safetensors";
+  let moss = new URLSearchParams(location.search).get("preset") === "moss8";
+  const storageKey = () => STORAGE_KEY + (moss ? ".moss8" : "");
   const DEFAULT_NEG = "worst quality, low quality, blurry, watermark, text, bad anatomy, extra fingers";
 
   const clientId = "mqg-" + Math.random().toString(36).slice(2, 10);
@@ -17,11 +24,11 @@
   let touchStartX = 0;
   let lockSeed = false;
 
-  const state = loadState();
+  let state = loadState();
 
   function loadState() {
     try {
-      const raw = localStorage.getItem(STORAGE_KEY);
+      const raw = localStorage.getItem(storageKey());
       if (raw) {
         const saved = JSON.parse(raw);
         if (typeof saved.fixedPastePrompt !== "string") {
@@ -52,12 +59,18 @@
       batch: 1,
       seed: "",
       loras: [],
+      ...(moss ? {
+        ...MOSS, steps: 8, cfg: 1, width: 1024, height: 1024,
+        posPrompt: "一幅手绘动画插画。傍晚，一位穿浅蓝色连衣裙的女子推着自行车走过海边小镇，树影落在路边的白墙上。",
+        negPrompt: "",
+        loras: [{ enabled: true, name: TURBO, strength: 1, filter: "" }],
+      } : {}),
     };
   }
 
   function saveState() {
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      localStorage.setItem(storageKey(), JSON.stringify(state));
     } catch (_) {}
   }
 
@@ -161,8 +174,60 @@
     return list[0];
   }
 
+  function mossMissing() {
+    return [
+      ["unets", MOSS.unet], ["clips", MOSS.clip], ["clip_types", MOSS.clipType],
+      ["vaes", MOSS.vae], ["loras", TURBO], ["samplers", "euler"], ["schedulers", "simple"],
+    ].filter(([key, value]) => !bootstrap[key]?.includes(value)).map(([, value]) => value);
+  }
+
+  function availableLoras() {
+    return (bootstrap?.loras || []).filter(name => moss
+      ? /moss/i.test(name) || !/anima|hgk|snapref/i.test(name)
+      : !/moss/i.test(name));
+  }
+
+  function switchProfile(next, unet = "") {
+    if (!bootstrap || isGenerating) {
+      showToast("请等当前任务结束后再切换模型");
+      syncUIFromState();
+      return;
+    }
+    if (next && mossMissing().length) {
+      showToast("MOSS 缺少 " + mossMissing().join("、"), 4500);
+      syncUIFromState();
+      return;
+    }
+    saveState();
+    moss = next;
+    state = loadState();
+    if (!moss && unet) Object.assign(state, { mode: "split", unet });
+    lockSeed = false;
+    $("btnLockSeed").textContent = "🎲";
+    const url = new URL(location.href);
+    if (moss) url.searchParams.set("preset", "moss8");
+    else url.searchParams.delete("preset");
+    history.replaceState(null, "", url);
+    initDefaultsFromBootstrap();
+    syncUIFromState();
+    showToast(moss ? "已切换到 MOSS · 独立提示词和参数" : "已恢复原画室设置");
+  }
+
   function initDefaultsFromBootstrap() {
     if (!bootstrap) return;
+    if (moss) {
+      Object.assign(state, MOSS);
+      const allowed = availableLoras();
+      state.loras = state.loras.filter(l => allowed.includes(l.name));
+      if (mossMissing().length) showToast("MOSS 缺少 " + mossMissing().join("、"), 5000);
+      else saveState();
+      return;
+    }
+    // Older mobile builds could save MOSS components in the Anima profile.
+    if (state.unet === MOSS.unet) state.unet = "";
+    if (state.clip === MOSS.clip) state.clip = "";
+    if (state.clipType === MOSS.clipType) state.clipType = "";
+    state.loras = state.loras.filter(l => !/moss/i.test(l.name));
     if (state.mode === "auto") {
       if (bootstrap.unets.length && (!bootstrap.checkpoints.length || bootstrap.unets.some((u) => u.toLowerCase().includes("anima")))) {
         state.mode = "split";
@@ -176,6 +241,12 @@
     if (!state.unet || !bootstrap.unets.includes(state.unet)) {
       state.unet = pickMatch(bootstrap.unets, ["anima-turbo", "anima", "flux"]);
     }
+    if (state.mode === "split" && state.unet === MOSS.unet) {
+      moss = true;
+      state = loadState();
+      return initDefaultsFromBootstrap();
+    }
+    if (/anima/i.test(state.unet) && state.vae === MOSS.vae && bootstrap.vaes.includes("qwen_image_vae.safetensors")) state.vae = "";
     if (!state.clip || !bootstrap.clips.includes(state.clip)) {
       state.clip = pickMatch(bootstrap.clips, ["qwen_3", "qwen", "t5", "clip"]);
     }
@@ -198,7 +269,7 @@
     }
 
     if (!state.loras.length && bootstrap.loras.length) {
-      const hgkV3 = pickMatch(bootstrap.loras, ["hgk_anima_v3-000012", "hgk_anima_v3", "hgk_anima_v2", "hgk"]);
+      const hgkV3 = pickMatch(availableLoras(), ["hgk_anima_v3-000012", "hgk_anima_v3", "hgk_anima_v2", "hgk"]);
       if (hgkV3 && hgkV3.toLowerCase().includes("hgk")) {
         state.loras.push({ enabled: true, name: hgkV3, strength: 0.9, filter: "" });
       }
@@ -209,7 +280,7 @@
   function renderLoras() {
     const container = $("loraList");
     container.innerHTML = "";
-    const allLoras = (bootstrap && bootstrap.loras) || [];
+    const allLoras = availableLoras();
     let enabledCount = 0;
 
     state.loras.forEach((slot, idx) => {
@@ -338,6 +409,14 @@
     }
 
     const isSplit = state.mode !== "ckpt";
+    document.title = moss ? "MOSS · 手机画室" : "Mobile QuickGen · ComfyUI";
+    $("paramsLabel").textContent = moss ? "MOSS/参数" : "LoRA/参数";
+    $("modelProfiles").classList.toggle("hidden", !moss && !bootstrap?.unets.includes(MOSS.unet));
+    for (const [id, selected] of [["profileAnima", !moss], ["profileMoss", moss]]) {
+      $(id).classList.toggle("active", selected);
+      $(id).setAttribute("aria-pressed", String(selected));
+    }
+    for (const id of ["clipSelect", "clipTypeSelect", "vaeSelect", "tabCkpt"]) $(id).disabled = moss;
     $("tabSplit").classList.toggle("active", isSplit);
     $("tabCkpt").classList.toggle("active", !isSplit);
     $("splitFields").classList.toggle("hidden", !isSplit);
@@ -358,7 +437,7 @@
   }
 
   function resolveLoraName(rawName) {
-    const all = (bootstrap && bootstrap.loras) || [];
+    const all = availableLoras();
     const q = (rawName || "").trim();
     if (!q || !all.length) return null;
     const ql = q.toLowerCase();
@@ -410,7 +489,7 @@
     }
 
     const { cleaned: posClean, found: promptLoras, missing: missingLoras } = extractPromptLoras(state.posPrompt || "");
-    if (missingLoras.length) showToast("未找到 LoRA: " + missingLoras.join(", "), 3500);
+    if (missingLoras.length) showToast("已跳过未安装或不兼容的 LoRA：" + missingLoras.join(", "), 3500);
 
     const loraMap = new Map();
     state.loras
@@ -520,7 +599,7 @@
 
     const latentId = alloc();
     graph[latentId] = {
-      class_type: "EmptyLatentImage",
+      class_type: moss ? "EmptyFlux2LatentImage" : "EmptyLatentImage",
       inputs: {
         width: Number(state.width) || 832,
         height: Number(state.height) || 1216,
@@ -686,6 +765,10 @@
       return;
     }
 
+    if (moss && mossMissing().length) {
+      showToast("MOSS 缺少 " + mossMissing().join("、"), 5000);
+      return;
+    }
     const promptGraph = buildPromptGraph();
     activePromptId = null;
     genStartTime = Date.now();
@@ -880,7 +963,7 @@
     let matches = [];
     if (loraMatch && bootstrap && bootstrap.loras && bootstrap.loras.length) {
       const kw = (loraMatch[1] || "").trim().toLowerCase();
-      matches = bootstrap.loras
+      matches = availableLoras()
         .filter((n) => !kw || n.toLowerCase().includes(kw))
         .slice(0, 12)
         .map((n) => {
@@ -1033,9 +1116,12 @@
     };
 
     // Params Sheet Inputs
+    $("profileAnima").onclick = () => { if (moss) switchProfile(false); };
+    $("profileMoss").onclick = () => { if (!moss) switchProfile(true); };
     $("btnAddLora").onclick = () => {
-      const all = (bootstrap && bootstrap.loras) || [];
-      state.loras.push({ enabled: true, name: all[0] || "", strength: 0.8, filter: "" });
+      const name = availableLoras().find(n => !state.loras.some(slot => slot.name === n));
+      if (!name) return showToast("没有更多可添加的 LoRA");
+      state.loras.push({ enabled: true, name, strength: name === TURBO ? 1 : 0.8, filter: "" });
       saveState();
       renderLoras();
     };
@@ -1096,7 +1182,12 @@
     };
     $("tabSplit").onclick = () => { state.mode = "split"; saveState(); syncUIFromState(); };
     $("tabCkpt").onclick = () => { state.mode = "ckpt"; saveState(); syncUIFromState(); };
-    $("unetSelect").onchange = (e) => { state.unet = e.target.value; saveState(); };
+    $("unetSelect").onchange = (e) => {
+      const name = e.target.value;
+      if ((name === MOSS.unet) !== moss) return switchProfile(!moss, name);
+      state.unet = name;
+      saveState();
+    };
     $("clipSelect").onchange = (e) => { state.clip = e.target.value; saveState(); };
     $("clipTypeSelect").onchange = (e) => { state.clipType = e.target.value; saveState(); };
     $("vaeSelect").onchange = (e) => { state.vae = e.target.value; saveState(); };
