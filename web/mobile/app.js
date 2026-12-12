@@ -23,6 +23,10 @@
   let ws = null;
   let touchStartX = 0;
   let lockSeed = false;
+  let editorPage = "main";
+  let pasteGenerates = false;
+  let clipboardBusy = false;
+  let storageWarning = false;
 
   let state = loadState();
 
@@ -31,18 +35,30 @@
       const raw = localStorage.getItem(storageKey());
       if (raw) {
         const saved = JSON.parse(raw);
-        if (typeof saved.fixedPastePrompt !== "string") {
-          saved.fixedPastePrompt = saved.keepTrigger ? (saved.triggerText || "") : "";
+        // v1 wrote the literal prefix into the body on paste.
+        if (typeof saved.fixedPrefix !== "string") {
+          saved.fixedPrefix = saved.fixedPastePrompt ?? (saved.keepTrigger ? saved.triggerText : "") ?? "";
+          const old = saved.fixedPrefix.trim().replace(/[,，]+$/, "").trim();
+          if (old && saved.posPrompt?.startsWith(old + ", ")) {
+            saved.posPrompt = saved.posPrompt.slice(old.length + 2);
+          }
         }
+        saved.fixedSuffix ??= "";
+        saved.fixedEnabled ??= true;
+        saved.pairs ??= [];
         delete saved.keepTrigger;
         delete saved.triggerText;
+        delete saved.fixedPastePrompt;
         return saved;
       }
     } catch (_) {}
     return {
       posPrompt: "@hgkstyle, 1girl, solo, smile, closed mouth, white shirt, outdoors, sunlight",
       negPrompt: DEFAULT_NEG,
-      fixedPastePrompt: "",
+      fixedPrefix: "",
+      fixedSuffix: "",
+      fixedEnabled: true,
+      pairs: [],
       pasteMode: "replace",
       mode: "auto", // auto | split | ckpt
       unet: "",
@@ -71,14 +87,28 @@
   function saveState() {
     try {
       localStorage.setItem(storageKey(), JSON.stringify(state));
-    } catch (_) {}
+      storageWarning = false;
+    } catch (_) {
+      if (!storageWarning) showToast("浏览器无法保存设置，本次修改仅在当前页面有效", 4500);
+      storageWarning = true;
+    }
   }
 
   const $ = (id) => document.getElementById(id);
 
-  function showToast(msg, ms = 2200) {
+  function showToast(msg, ms = 2200, undo) {
     const t = $("toast");
     t.textContent = msg;
+    if (undo) {
+      const btn = document.createElement("button");
+      btn.className = "text-btn";
+      btn.textContent = "撤销";
+      btn.onclick = () => {
+        t.classList.add("hidden");
+        undo();
+      };
+      t.append(btn);
+    }
     t.classList.remove("hidden");
     clearTimeout(t._timer);
     t._timer = setTimeout(() => t.classList.add("hidden"), ms);
@@ -378,10 +408,7 @@
   }
 
   function syncUIFromState() {
-    $("posPrompt").value = state.posPrompt;
-    $("negPrompt").value = state.negPrompt;
-    $("fixedPastePrompt").value = state.fixedPastePrompt || "";
-    $("pasteMode").value = state.pasteMode || "replace";
+    syncEditor();
 
     $("widthInput").value = state.width;
     $("heightInput").value = state.height;
@@ -409,7 +436,7 @@
     }
 
     const isSplit = state.mode !== "ckpt";
-    document.title = moss ? "MOSS · 手机画室" : "Mobile QuickGen · ComfyUI";
+    document.title = moss ? "MOSS · 手机画室" : "手机画室 · QuickGen";
     $("paramsLabel").textContent = moss ? "MOSS/参数" : "LoRA/参数";
     $("modelProfiles").classList.toggle("hidden", !moss && !bootstrap?.unets.includes(MOSS.unet));
     for (const [id, selected] of [["profileAnima", !moss], ["profileMoss", moss]]) {
@@ -434,6 +461,10 @@
     $("sheetBackdrop").classList.toggle("hidden", !next);
     $("btnPromptSheet").classList.toggle("active-sheet", next === "sheetPrompt");
     $("btnParamsSheet").classList.toggle("active-sheet", next === "sheetParams");
+    $("btnPromptSheet").setAttribute("aria-expanded", String(next === "sheetPrompt"));
+    $("btnParamsSheet").setAttribute("aria-expanded", String(next === "sheetParams"));
+    hideAutocomplete();
+    if (next === "sheetPrompt") showEditorPage("main");
   }
 
   function resolveLoraName(rawName) {
@@ -488,7 +519,7 @@
       saveState();
     }
 
-    const { cleaned: posClean, found: promptLoras, missing: missingLoras } = extractPromptLoras(state.posPrompt || "");
+    const { cleaned: posClean, found: promptLoras, missing: missingLoras } = preparePositive();
     if (missingLoras.length) showToast("已跳过未安装或不兼容的 LoRA：" + missingLoras.join(", "), 3500);
 
     const loraMap = new Map();
@@ -739,7 +770,8 @@
     isGenerating = running;
     const btn = $("btnGenerate");
     btn.classList.toggle("running", running);
-    $("genIcon").textContent = running ? "⏹" : "✨";
+    $("genIcon").setAttribute("href", running ? "#i-stop" : "#i-spark");
+    $("btnPasteGen").disabled = running;
     $("genLabel").textContent = running ? "停止" : "生图";
     $("progressWrap").classList.toggle("hidden", !running);
     $("progressHud").classList.toggle("hidden", !running);
@@ -802,60 +834,216 @@
     }
   }
 
+  const editorFields = ["posPrompt", "fixedPrefix", "fixedSuffix", "negPrompt"];
+  const hasFixed = () => !!(state.fixedPrefix.trim() || state.fixedSuffix.trim());
+
+  // Compare complete tags only. Don't split weighted groups, LoRA tags or escaped commas.
+  function tagParts(text) {
+    const parts = [];
+    let start = 0;
+    let depth = 0;
+    for (let i = 0; i < text.length; i++) {
+      const c = text[i];
+      if (c === "\\") { i++; continue; }
+      if ("([{<".includes(c)) depth++;
+      if (")]}>".includes(c)) depth = Math.max(0, depth - 1);
+      if (!depth && /[,，\r\n]/.test(c)) {
+        parts.push({ value: text.slice(start, i), sep: c });
+        start = i + 1;
+      }
+    }
+    parts.push({ value: text.slice(start), sep: "" });
+    return parts;
+  }
+
+  function joinPrompt(a, b) {
+    a = a.trim();
+    b = b.trim();
+    if (!a || !b) return a || b;
+    if (/[,，]$/.test(a) || /^[,，]/.test(b)) return a + " " + b;
+    return a + (moss || /[.!?。！？]$/.test(a) ? "\n" : ", ") + b;
+  }
+
+  function preparePositive() {
+    const body = state.posPrompt.trim();
+    if (!state.fixedEnabled || !hasFixed()) return extractPromptLoras(body);
+    const key = s => s.trim().toLowerCase().replace(/\s+/g, " ");
+    const seen = new Set(tagParts(body).map(part => key(part.value)).filter(Boolean));
+    function uniqueFixed(text) {
+      const raw = text.trim().replace(/[,，]+$/, "").trim();
+      if (!raw) return "";
+      // Keep punctuation and repetitions inside each original block intact.
+      const parts = tagParts(raw);
+      const keep = parts.filter(part => !seen.has(key(part.value)));
+      for (const part of keep) if (part.value.trim()) seen.add(key(part.value));
+      if (parts.length === keep.length) return raw;
+      return keep.map(part => part.value + part.sep).join("").trim().replace(/^[,，\s]+|[,，\s]+$/g, "");
+    }
+    const before = uniqueFixed(state.fixedPrefix);
+    const after = uniqueFixed(state.fixedSuffix);
+    return extractPromptLoras(joinPrompt(joinPrompt(before, body), after));
+  }
+
+  function showEditorPage(page) {
+    editorPage = page;
+    hideAutocomplete();
+    document.querySelectorAll("[data-page]").forEach(btn => {
+      const selected = btn.dataset.page === page;
+      btn.setAttribute("aria-pressed", String(selected));
+      $(btn.getAttribute("aria-controls")).classList.toggle("hidden", !selected);
+    });
+    $("editorScroll").scrollTop = 0;
+    updateEditor();
+  }
+
+  function updateEditor() {
+    const present = hasFixed();
+    const enabled = present && state.fixedEnabled;
+    const parts = [state.fixedPrefix.trim(), state.fixedSuffix.trim()].filter(Boolean);
+    $("pinTitle").textContent = !present ? "设置固定词" : enabled ? "固定词已启用" : "固定词已暂停";
+    $("pinSummary").textContent = editorPage === "main" && present
+      ? parts.join("  ·  ") : "生图和粘贴生图共用，正文保持独立";
+    $("pinStrip").classList.toggle("active", enabled);
+    $("openFixed").disabled = editorPage === "fixed";
+    $("fixedSwitch").setAttribute("aria-checked", String(enabled));
+    $("fixedSwitch").classList.toggle("hidden", !present);
+    $("pinDot").classList.toggle("hidden", !enabled);
+    $("savePair").disabled = !present;
+    $("pinSelection").disabled = !state.posPrompt.trim();
+    document.querySelectorAll("[data-clear]").forEach(btn => {
+      btn.disabled = !state[btn.dataset.clear];
+    });
+    if (editorPage === "preview") {
+      const result = preparePositive();
+      $("promptResult").value = result.cleaned;
+      $("copyPrompt").disabled = !result.cleaned;
+      $("previewNegWrap").classList.toggle("hidden", !state.negPrompt.trim());
+      $("previewNeg").value = state.negPrompt;
+      const notes = [];
+      if (result.found.length) notes.push("提示词中单独挂载的 LoRA · " + result.found.map(l => l.name + " × " + l.strength).join("、"));
+      if (result.missing.length) notes.push("未匹配，已跳过 " + result.missing.join("、"));
+      $("loraInfo").textContent = notes.join("\n");
+    }
+  }
+
+  function syncEditor() {
+    for (const id of editorFields) $(id).value = state[id];
+    $("promptProfile").textContent = moss ? "MOSS" : state.mode === "ckpt" ? "Checkpoint" :
+      /anima/i.test(state.unet) ? "Anima" : "分体模型";
+    $("pairForm").classList.add("hidden");
+    $("pairName").value = "";
+    hideAutocomplete();
+    updateSelectionLabel();
+    renderPairs();
+    syncPasteMode();
+    updateEditor();
+  }
+
+  function syncPasteMode() {
+    document.querySelectorAll("[data-paste]").forEach(btn =>
+      btn.setAttribute("aria-pressed", String(btn.dataset.paste === state.pasteMode)));
+  }
+
+  // Undo only while the affected fields still contain this exact edit.
+  function editFields(values, notice) {
+    const original = state;
+    const previous = {};
+    for (const id of Object.keys(values)) previous[id] = state[id];
+    Object.assign(state, values);
+    syncEditor();
+    saveState();
+    if (notice && !storageWarning) showToast(notice, 4600, () => {
+      if (state !== original || Object.keys(values).some(id => state[id] !== values[id])) {
+        showToast("内容已经改变，已保留最新编辑");
+        return;
+      }
+      editFields(previous);
+    });
+  }
+
+  function renderPairs() {
+    const root = $("savedPairs");
+    root.replaceChildren();
+    for (const pair of state.pairs) {
+      const row = document.createElement("div");
+      row.className = "pair-row";
+      const use = document.createElement("button");
+      use.className = "use-pair";
+      const label = document.createElement("strong");
+      label.textContent = pair.name;
+      const sample = document.createElement("span");
+      sample.textContent = [pair.prefix, pair.suffix].filter(Boolean).join(" · ");
+      use.append(label, sample);
+      use.onclick = () => editFields({ fixedPrefix: pair.prefix, fixedSuffix: pair.suffix, fixedEnabled: true }, "已套用 " + pair.name);
+      const del = document.createElement("button");
+      del.className = "text-btn muted";
+      del.textContent = "删除";
+      del.setAttribute("aria-label", "删除组合 " + pair.name);
+      del.onclick = () => editFields({ pairs: state.pairs.filter(x => x !== pair) }, "已删除组合");
+      row.append(use, del);
+      root.append(row);
+    }
+    if (!state.pairs.length) root.textContent = "保存一组前后缀，下次点一下就能套用。";
+  }
+
+  function updateSelectionLabel() {
+    const ta = $("posPrompt");
+    $("pinSelectionLabel").textContent = ta.selectionStart !== ta.selectionEnd ? "固定选中" : "固定整段";
+  }
+
+  function pinSelection() {
+    const ta = $("posPrompt");
+    const some = ta.selectionStart !== ta.selectionEnd;
+    const from = some ? ta.selectionStart : 0;
+    const to = some ? ta.selectionEnd : ta.value.length;
+    const part = ta.value.slice(from, to).trim().replace(/^[,，\s]+|[,，\s]+$/g, "");
+    if (!part) return;
+    const left = ta.value.slice(0, from);
+    let right = ta.value.slice(to);
+    if (!left.trim() || /[,，]\s*$/.test(left)) right = right.replace(/^\s*[,，]\s*/, "");
+    if (/[ \t]$/.test(left)) right = right.replace(/^[ \t]+/, "");
+    const rest = right.trim() ? left + right : left.replace(/[,，\s]+$/, "");
+    editFields({ posPrompt: rest.trim(), fixedPrefix: joinPrompt(state.fixedPrefix, part), fixedEnabled: true }, "已移到固定前缀");
+  }
+
   function applyPastedText(rawText) {
     const incoming = (rawText || "").trim();
     if (!incoming) return false;
-
-    let result = incoming;
-    if (state.pasteMode === "append" && state.posPrompt.trim()) {
-      const base = state.posPrompt.trim().replace(/,\s*$/, "");
-      result = base + ", " + incoming;
-    }
-
-    const fixed = state.fixedPastePrompt.trim().replace(/[,，]+$/, "").trim();
-    if (fixed) {
-      const normalize = (text) => text.toLowerCase().replace(/\s*[,，\r\n]+\s*/g, ", ").replace(/\s+/g, " ");
-      const delimitedResult = ", " + normalize(result) + ", ";
-      if (!delimitedResult.includes(", " + normalize(fixed) + ", ")) {
-        result = fixed + ", " + result;
-      }
-    }
-
-    state.posPrompt = result;
-    $("posPrompt").value = result;
-    saveState();
+    const append = state.pasteMode === "append";
+    editFields({ posPrompt: append ? joinPrompt(state.posPrompt, incoming) : incoming },
+      append ? "已追加到正文" : "已替换正文");
     return true;
   }
 
-  async function handlePasteAndGenerate() {
-    if (isGenerating) {
-      showToast("正在生图中，请稍等或先点停止");
-      return;
-    }
-    if (navigator.clipboard && navigator.clipboard.readText) {
-      try {
-        const clipText = await navigator.clipboard.readText();
-        if (applyPastedText(clipText)) {
-          showToast("已粘贴提示词，开始生图");
-          triggerGenerate();
-          return;
-        }
-      } catch (_) {
-        // Fallback to modal for iOS Safari or blocked clipboard
-      }
-    }
-    openPasteModal();
+  function finishPaste(text, generate) {
+    if (generate && isGenerating) return false;
+    if (!applyPastedText(text)) return false;
+    closePasteModal();
+    if (generate) triggerGenerate();
+    return true;
   }
 
-  function openPasteModal() {
-    const modal = $("pasteModal");
-    const box = $("pasteFallbackBox");
-    box.value = "";
-    modal.classList.remove("hidden");
-    setTimeout(() => box.focus(), 60);
+  async function requestPaste(generate) {
+    if (clipboardBusy || (generate && isGenerating)) return;
+    const profile = state;
+    clipboardBusy = true;
+    let text;
+    try { text = await navigator.clipboard?.readText(); }
+    catch (_) { /* Use the native paste sheet below. */ }
+    finally { clipboardBusy = false; }
+    if (profile !== state || (generate && isGenerating)) return;
+    if (text?.trim() && finishPaste(text, generate)) return;
+    pasteGenerates = generate;
+    const action = state.pasteMode === "append" ? "追加" : "替换";
+    $("pasteTitle").textContent = action + "正文" + (generate ? "并立即生图" : "");
+    $("btnPasteConfirm").textContent = generate ? "粘贴并生图" : "粘贴到正文";
+    $("pasteFallbackBox").value = "";
+    $("pasteModal").classList.remove("hidden");
+    $("pasteFallbackBox").focus();
   }
 
   function closePasteModal() {
+    $("pasteFallbackBox").blur();
     $("pasteModal").classList.add("hidden");
   }
 
@@ -951,12 +1139,17 @@
     } catch (_) {}
   }
 
-  function updateAutocomplete() {
+  function hideAutocomplete() {
+    $("acBar").classList.add("hidden");
+  }
+
+  function updateAutocomplete(ta) {
     const bar = $("acBar");
-    const ta = $("posPrompt");
-    const pos = ta.selectionStart || ta.value.length;
+    const pos = ta.selectionStart;
+    const prior = ta.value;
+    if (ta.nextElementSibling !== bar) ta.after(bar);
     const before = ta.value.slice(0, pos);
-    const segRaw = before.split(/[,\n]/).pop().trim();
+    const segRaw = before.split(/[,，\n]/).pop().trim();
     const seg = segRaw.toLowerCase();
 
     const loraMatch = segRaw.match(/^<l(?:o(?:r(?:a(?::([^>]*))?)?)?)?$/i);
@@ -984,20 +1177,25 @@
       btn.type = "button";
       btn.className = "ac-item";
       btn.textContent = m.label;
+      btn.onpointerdown = e => e.preventDefault();
       btn.onclick = () => {
+        if (prior !== ta.value) return hideAutocomplete();
         const escapeTagParens = (t) => (!t || t.startsWith("<lora:")) ? t : t.replace(/\\([()])/g, "$1").replace(/([()])/g, "\\$1");
         const safeTag = escapeTagParens(m.tag);
-        const prefix = before.slice(0, before.length - before.split(/[,\n]/).pop().length);
+        const prefix = before.slice(0, before.length - before.split(/[,，\n]/).pop().length);
         const after = ta.value.slice(pos);
         const sep = prefix && !prefix.endsWith(" ") && !prefix.endsWith(",") ? " " : "";
         const cleanAfter = after.replace(/^[ \t]*,?[ \t]*/, "");
         const insert = cleanAfter.startsWith("\n") || cleanAfter.startsWith("\r\n") ? safeTag + "," : safeTag + ", ";
         const nextVal = prefix + sep + insert + cleanAfter;
         ta.value = nextVal;
-        state.posPrompt = nextVal;
+        state[ta.id] = nextVal;
+        updateEditor();
         saveState();
         bar.classList.add("hidden");
         ta.focus();
+        const caret = nextVal.length - cleanAfter.length;
+        ta.setSelectionRange(caret, caret);
       };
       bar.appendChild(btn);
     });
@@ -1012,7 +1210,7 @@
       el.onclick = () => toggleSheet(null);
     });
 
-    $("btnPasteGen").onclick = handlePasteAndGenerate;
+    $("btnPasteGen").onclick = () => requestPaste(true);
     $("btnGenerate").onclick = triggerGenerate;
     $("btnRefresh").onclick = () => refreshRecent(true);
 
@@ -1067,52 +1265,81 @@
       }
     }, { passive: true });
 
-    // Prompts Sheet Inputs
-    $("posPrompt").oninput = (e) => {
-      state.posPrompt = e.target.value;
-      saveState();
-      updateAutocomplete();
-    };
-    $("negPrompt").oninput = (e) => {
-      state.negPrompt = e.target.value;
-      saveState();
-    };
-    $("fixedPastePrompt").oninput = (e) => {
-      state.fixedPastePrompt = e.target.value;
+    document.querySelectorAll("[data-page]").forEach(btn => {
+      btn.onclick = () => showEditorPage(btn.dataset.page);
+    });
+    $("openFixed").onclick = () => showEditorPage("fixed");
+    $("fixedSwitch").onclick = () => {
+      state.fixedEnabled = !state.fixedEnabled;
+      updateEditor();
       saveState();
     };
-    $("pasteMode").onchange = (e) => {
-      state.pasteMode = e.target.value;
-      saveState();
-    };
-    $("btnPasteToPos").onclick = async () => {
-      if (navigator.clipboard && navigator.clipboard.readText) {
-        try {
-          const t = await navigator.clipboard.readText();
-          if (applyPastedText(t)) return showToast("已填入正面提示词");
-        } catch (_) {}
-      }
-      showToast("请直接在框内长按粘贴");
-    };
-    $("btnClearPos").onclick = () => {
-      state.posPrompt = "";
-      $("posPrompt").value = "";
-      saveState();
-    };
-    $("btnResetNeg").onclick = () => {
-      state.negPrompt = DEFAULT_NEG;
-      $("negPrompt").value = DEFAULT_NEG;
-      saveState();
-    };
-    $("btnClearNeg").onclick = () => {
-      state.negPrompt = "";
-      $("negPrompt").value = "";
-      saveState();
-    };
+    for (const id of editorFields) {
+      const input = $(id);
+      input.oninput = e => {
+        const wasEmpty = !hasFixed();
+        state[id] = input.value;
+        if (wasEmpty && hasFixed()) state.fixedEnabled = true;
+        updateEditor();
+        saveState();
+        if (!e.isComposing && id !== "negPrompt") updateAutocomplete(input);
+        else hideAutocomplete();
+      };
+      input.onfocus = hideAutocomplete;
+      input.onblur = () => {
+        // Leave time for a suggestion tap on touch keyboards.
+        setTimeout(() => {
+          if ($("acBar").previousElementSibling === input && document.activeElement !== input) hideAutocomplete();
+        }, 160);
+      };
+    }
+    document.querySelectorAll("[data-clear]").forEach(btn => {
+      btn.onclick = () => editFields({ [btn.dataset.clear]: "" }, "已清空");
+    });
+    document.querySelectorAll("[data-paste]").forEach(btn => {
+      btn.onclick = () => {
+        state.pasteMode = btn.dataset.paste;
+        syncPasteMode();
+        saveState();
+        showToast(state.pasteMode === "append" ? "两个粘贴按钮都会追加正文" : "两个粘贴按钮都会替换正文");
+      };
+    });
+    $("btnPasteToPos").onclick = () => requestPaste(false);
+    $("btnResetNeg").onclick = () => editFields({ negPrompt: moss ? "" : DEFAULT_NEG }, "已恢复默认负面提示词");
     $("btnToggleNeg").onclick = () => {
-      const body = $("negBody");
-      const hidden = body.classList.toggle("hidden");
+      const hidden = $("negBody").classList.toggle("hidden");
+      $("btnToggleNeg").setAttribute("aria-expanded", String(!hidden));
       $("negArrow").textContent = hidden ? "展开 ▾" : "收起 ▴";
+      if (!hidden) $("negBody").scrollIntoView({ block: "nearest" });
+    };
+    $("posPrompt").onselect = updateSelectionLabel;
+    $("posPrompt").onselectionchange = updateSelectionLabel;
+    $("posPrompt").onclick = updateSelectionLabel;
+    $("pinSelection").onpointerdown = e => e.preventDefault();
+    $("pinSelection").onclick = pinSelection;
+    $("savePair").onclick = () => {
+      $("pairForm").classList.remove("hidden");
+      $("pairName").focus();
+    };
+    $("cancelPair").onclick = () => $("pairForm").classList.add("hidden");
+    $("pairForm").onsubmit = e => {
+      e.preventDefault();
+      const name = $("pairName").value.trim();
+      if (!name || !hasFixed()) return showToast("请填写名称和固定词");
+      if (state.pairs.some(x => x.name === name)) return showToast("这个名字已经用过了");
+      const pair = { name, prefix: state.fixedPrefix, suffix: state.fixedSuffix };
+      editFields({ pairs: [pair, ...state.pairs] }, "已保存组合");
+    };
+    $("copyPrompt").onclick = async () => {
+      const result = $("promptResult");
+      try {
+        await navigator.clipboard.writeText(result.value);
+        showToast("已复制正面提示词");
+      } catch (_) {
+        result.focus();
+        result.select();
+        showToast("请长按选中的文字复制");
+      }
     };
 
     // Params Sheet Inputs
@@ -1193,29 +1420,39 @@
     $("vaeSelect").onchange = (e) => { state.vae = e.target.value; saveState(); };
     $("ckptSelect").onchange = (e) => { state.ckpt = e.target.value; saveState(); };
 
-    // Fallback Paste Modal
-    $("pasteFallbackBox").addEventListener("paste", () => {
-      setTimeout(() => {
-        const val = $("pasteFallbackBox").value;
-        if (applyPastedText(val)) {
-          closePasteModal();
-          triggerGenerate();
-        }
-      }, 30);
+    // The native paste event and the confirmation button share one submission path.
+    $("pasteFallbackBox").addEventListener("paste", e => {
+      const text = e.clipboardData?.getData("text/plain");
+      if (text?.trim() && !$("pasteFallbackBox").value.trim()) {
+        e.preventDefault();
+        finishPaste(text, pasteGenerates);
+      }
     });
     $("btnPasteConfirm").onclick = () => {
-      if (applyPastedText($("pasteFallbackBox").value)) {
-        closePasteModal();
-        triggerGenerate();
-      } else {
-        showToast("框里还是空的");
-      }
+      if (!finishPaste($("pasteFallbackBox").value, pasteGenerates)) showToast("请先粘贴正文");
     };
     $("btnPasteCancel").onclick = closePasteModal;
+    document.addEventListener("keydown", e => {
+      if (e.key !== "Escape") return;
+      if (!$("pasteModal").classList.contains("hidden")) closePasteModal();
+      else if (activeSheet) toggleSheet(null);
+    });
   }
 
   async function init() {
+    // Some mobile keyboards shrink only the visual viewport, leaving fixed controls behind them.
+    const viewport = window.visualViewport;
+    if (viewport) {
+      const fitKeyboard = () => {
+        const gap = viewport.scale === 1 ? window.innerHeight - viewport.height - viewport.offsetTop : 0;
+        document.documentElement.style.setProperty("--keyboard", Math.max(0, Math.round(gap)) + "px");
+      };
+      viewport.addEventListener("resize", fitKeyboard);
+      viewport.addEventListener("scroll", fitKeyboard);
+      fitKeyboard();
+    }
     bindEvents();
+    syncEditor();
     connectWS();
     try {
       const res = await fetch("/mobile/api/bootstrap");

@@ -2,25 +2,42 @@
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
+  <meta name="theme-color" content="#101018" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <title>Mobile QuickGen · ComfyUI</title>
-  <link rel="stylesheet" href="/mobile/assets/style.css?v=1.3" />
+  <title>手机画室 · QuickGen</title>
+  <link rel="stylesheet" href="/mobile/assets/style.css?v=2.0" />
 </head>
 <body>
+  <svg width="0" height="0" aria-hidden="true" style="position:absolute">
+    <symbol id="i-edit" viewBox="0 0 24 24"><path d="M15 5l4 4M4 20l4.5-1L21 6.5 17.5 3 5 15.5 4 20ZM13 20h8"/></symbol>
+    <symbol id="i-params" viewBox="0 0 24 24"><path d="M4 7h3m5 0h8M4 17h8m5 0h3M12 7a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0ZM17 17a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0Z"/></symbol>
+    <symbol id="i-paste" viewBox="0 0 24 24"><path d="M9 5H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-3M9 3h6v4H9zM9 12h6m-6 4h4"/></symbol>
+    <symbol id="i-spark" viewBox="0 0 24 24"><path d="M10 4c1 6 2 7 8 8-6 1-7 2-8 8-1-6-2-7-8-8 6-1 7-2 8-8Zm8-2v5m-2.5-2.5h5M19 17v4m-2-2h4"/></symbol>
+    <symbol id="i-stop" viewBox="0 0 24 24"><path d="M5 5h14v14H5Z"/></symbol>
+    <symbol id="i-pin" viewBox="0 0 24 24"><path d="M15 3l6 6-2.6.6-4.7 4.7-.5 4L5.7 11l4-.6 4.7-4.7L15 3ZM9 15l-6 6"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24"><path d="M9 9h11v12H9zM15 6V3H4v12h2"/></symbol>
+    <symbol id="i-save" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4"/></symbol>
+    <symbol id="i-history" viewBox="0 0 24 24"><path d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 10a8 8 0 1 0-1.5 7M20 4v6h-6"/></symbol>
+    <symbol id="i-screen" viewBox="0 0 24 24"><path d="M3 4h18v12H3zM12 16v4m-4 0h8"/></symbol>
+    <symbol id="i-down" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></symbol>
+    <symbol id="i-picture" viewBox="0 0 24 24"><path d="M3 4h18v16H3zM3 17l5-5 4 4 4-6 5 6M11 9a1.5 1.5 0 1 1-3 0 1.5 1.5 0 0 1 3 0Z"/></symbol>
+    <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12q10-15 20 0-10 15-20 0Zm13 0a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z"/></symbol>
+  </svg>
   <div id="app">
-    <!-- Top Compact Status Bar -->
     <header class="topbar">
+      <span class="wordmark"><svg class="ico" aria-hidden="true"><use href="#i-spark"/></svg>画室</span>
       <div class="status-pill" id="statusPill">
         <span class="dot" id="statusDot"></span>
         <span id="statusText">连接中...</span>
       </div>
       <div class="topbar-actions">
-        <button class="icon-btn" id="btnRefresh" title="刷新相册">↻</button>
-        <button class="icon-btn" id="btnSaveImg" title="保存当前原图">⬇</button>
-        <button class="icon-btn" id="btnGallery" title="历史网格">⊞</button>
-        <a class="icon-btn" href="/" title="切回电脑原版界面">🖥</a>
+        <button class="icon-btn" id="btnRefresh" aria-label="刷新相册"><svg class="ico" aria-hidden="true"><use href="#i-refresh"/></svg></button>
+        <button class="icon-btn" id="btnSaveImg" aria-label="保存当前原图"><svg class="ico" aria-hidden="true"><use href="#i-save"/></svg></button>
+        <button class="icon-btn" id="btnGallery" aria-label="历史相册"><svg class="ico" aria-hidden="true"><use href="#i-history"/></svg></button>
+        <a class="icon-btn" href="/" aria-label="返回 ComfyUI"><svg class="ico" aria-hidden="true"><use href="#i-screen"/></svg></a>
       </div>
     </header>
 
@@ -29,9 +46,9 @@
       <div class="image-wrap" id="imageWrap">
         <img id="mainImage" alt="生成结果预览" />
         <div class="empty-state" id="emptyState">
-          <div class="empty-icon">🎨</div>
-          <div class="empty-title">准备就绪</div>
-          <div class="empty-sub">点下方「📋 粘贴生图」即可直接开画</div>
+          <div class="empty-icon"><svg class="ico" aria-hidden="true"><use href="#i-picture"/></svg></div>
+          <div class="empty-title">开始创作</div>
+          <div class="empty-sub">编辑提示词，或从剪贴板直接生图</div>
         </div>
         <img id="livePreview" class="live-preview hidden" alt="实时预览" />
       </div>
@@ -67,51 +84,88 @@
     <!-- Backdrop for Collapsible Sheets -->
     <div class="sheet-backdrop hidden" id="sheetBackdrop"></div>
 
-    <!-- Collapsible Sheet 1: Prompts -->
-    <section class="bottom-sheet hidden" id="sheetPrompt" aria-label="提示词编辑">
-      <div class="sheet-handle-bar" data-close="sheetPrompt">
+    <section class="bottom-sheet hidden" id="sheetPrompt" aria-label="提示词">
+      <div class="sheet-handle-bar">
         <div class="sheet-handle"></div>
         <div class="sheet-header">
-          <span>✏️ 提示词编辑</span>
-          <button class="text-btn" data-close="sheetPrompt">收起</button>
+          <strong>提示词 <span id="promptProfile" class="model-tag"></span></strong>
+          <button class="text-btn" data-close="sheetPrompt">完成</button>
+        </div>
+        <div class="editor-tabs" role="group" aria-label="编辑提示词">
+          <button data-page="main" aria-controls="page-main" aria-pressed="true"><svg class="ico" aria-hidden="true"><use href="#i-edit"/></svg>正文</button>
+          <button data-page="fixed" aria-controls="page-fixed" aria-pressed="false"><svg class="ico" aria-hidden="true"><use href="#i-pin"/></svg>固定词</button>
+          <button data-page="preview" aria-controls="page-preview" aria-pressed="false"><svg class="ico" aria-hidden="true"><use href="#i-eye"/></svg>预览</button>
         </div>
       </div>
-      <div class="sheet-body">
-        <div class="field-head">
-          <label for="posPrompt">正面提示词 (Positive)</label>
-          <div class="mini-actions">
-            <button class="chip-btn" id="btnPasteToPos">粘贴填入</button>
-            <button class="chip-btn" id="btnClearPos">清空</button>
-          </div>
-        </div>
-        <textarea id="posPrompt" rows="5" placeholder="输入或粘贴英文/Danbooru 标签..."></textarea>
-
-        <!-- Optional Bilingual Autocomplete Bar -->
-        <div class="ac-bar hidden" id="acBar"></div>
-
-        <div class="card-block">
-          <div class="row-between">
-            <label for="fixedPastePrompt">固定提示词</label>
-            <select id="pasteMode" class="compact-select" aria-label="粘贴方式">
-              <option value="replace">粘贴替换正文</option>
-              <option value="append">粘贴追加末尾</option>
-            </select>
-          </div>
-          <textarea id="fixedPastePrompt" rows="3" placeholder="自动保存。粘贴时加在正文前面，留空关闭。"></textarea>
-        </div>
-
-        <!-- Collapsible Negative Prompt -->
-        <div class="collapse-box">
-          <button class="collapse-toggle" id="btnToggleNeg" type="button">
-            <span>🚫 负面提示词 (Negative)</span>
-            <span id="negArrow">展开 ▾</span>
+      <div class="sheet-body" id="editorScroll">
+        <div class="pin-strip" id="pinStrip">
+          <button class="pin-info" id="openFixed">
+            <svg class="ico" aria-hidden="true"><use href="#i-pin"/></svg><span><strong id="pinTitle">设置固定词</strong><span id="pinSummary"></span></span>
           </button>
-          <div class="collapse-content hidden" id="negBody">
-            <div class="mini-actions right">
-              <button class="chip-btn" id="btnResetNeg">恢复默认</button>
-              <button class="chip-btn" id="btnClearNeg">清空</button>
+          <button type="button" id="fixedSwitch" class="switch" role="switch" aria-label="启用固定词" aria-checked="false"></button>
+        </div>
+        <div id="page-main" class="editor-page">
+          <div class="field-head">
+            <label for="posPrompt">画面描述</label>
+            <div class="mini-actions">
+              <button class="text-btn" id="pinSelection"><svg class="ico" aria-hidden="true"><use href="#i-pin"/></svg><span id="pinSelectionLabel">固定整段</span></button>
+              <button class="text-btn muted" data-clear="posPrompt">清空</button>
             </div>
-            <textarea id="negPrompt" rows="3" placeholder="CFG=1.0 时通常可留空或填常见坏手词..."></textarea>
+          </div>
+          <textarea id="posPrompt" rows="5" placeholder="描述这次想画的画面…"></textarea>
+          <div class="ac-bar hidden" id="acBar"></div>
+          <div class="paste-row">
+            <div class="paste-mode" role="group" aria-label="粘贴方式">
+              <button data-paste="replace">替换</button>
+              <button data-paste="append">追加</button>
+            </div>
+            <button class="chip-btn" id="btnPasteToPos"><svg class="ico" aria-hidden="true"><use href="#i-paste"/></svg>粘贴到正文</button>
+          </div>
+          <div class="collapse-box">
+            <button class="collapse-toggle" id="btnToggleNeg" aria-expanded="false" aria-controls="negBody">
+              <span>负面提示词</span><span class="muted" id="negArrow">展开 ▾</span>
+            </button>
+            <div class="collapse-content hidden" id="negBody">
+              <textarea id="negPrompt" rows="3" aria-label="负面提示词" placeholder="不想出现的内容"></textarea>
+              <div class="mini-actions right">
+                <button class="text-btn" id="btnResetNeg">恢复默认</button>
+                <button class="text-btn muted" data-clear="negPrompt">清空</button>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div id="page-fixed" class="editor-page hidden">
+          <div class="field-head">
+            <label for="fixedPrefix">前缀 <small>放在正文前</small></label>
+            <button class="text-btn muted" data-clear="fixedPrefix">清空</button>
+          </div>
+          <textarea id="fixedPrefix" rows="3" placeholder="例如 @hgkstyle 或常用的角色描述"></textarea>
+          <div class="field-head mt8">
+            <label for="fixedSuffix">后缀 <small>放在正文后</small></label>
+            <button class="text-btn muted" data-clear="fixedSuffix">清空</button>
+          </div>
+          <textarea id="fixedSuffix" rows="3" placeholder="常用的光线、镜头或画面要求"></textarea>
+          <div class="field-head mt12">
+            <span>常用组合</span>
+            <button class="text-btn" id="savePair">＋ 存为组合</button>
+          </div>
+          <form id="pairForm" class="hidden" autocomplete="off">
+            <input type="text" class="text-input" maxlength="24" aria-label="组合名称" placeholder="给这组前后缀起个名字" id="pairName" required />
+            <button type="submit" class="chip-btn primary-chip">保存</button>
+            <button type="button" class="text-btn muted" id="cancelPair">取消</button>
+          </form>
+          <div id="savedPairs"></div>
+        </div>
+        <div id="page-preview" class="editor-page hidden">
+          <div class="field-head">
+            <label for="promptResult">本次正面提示词</label>
+            <button class="text-btn" id="copyPrompt"><svg class="ico" aria-hidden="true"><use href="#i-copy"/></svg>复制</button>
+          </div>
+          <textarea readonly rows="7" id="promptResult" placeholder="还没有正面提示词"></textarea>
+          <p class="fine-print" id="loraInfo"></p>
+          <div id="previewNegWrap">
+            <div class="field-head"><label for="previewNeg">负面提示词</label></div>
+            <textarea readonly rows="3" id="previewNeg"></textarea>
           </div>
         </div>
       </div>
@@ -122,7 +176,7 @@
       <div class="sheet-handle-bar" data-close="sheetParams">
         <div class="sheet-handle"></div>
         <div class="sheet-header">
-          <span>🎛️ LoRA 与生图参数</span>
+          <strong>LoRA 与生图参数</strong>
           <button class="text-btn" data-close="sheetParams">收起</button>
         </div>
       </div>
@@ -204,7 +258,7 @@
         <!-- Collapsible Base Model Section -->
         <div class="collapse-box mt12">
           <button class="collapse-toggle" id="btnToggleModel" type="button">
-            <span>🧠 底模设置 (<span id="modelModeLabel">分体模式</span>)</span>
+            <span>底模设置 · <span id="modelModeLabel">分体模式</span></span>
             <span id="modelArrow">展开 ▾</span>
           </button>
           <div class="collapse-content hidden" id="modelBody">
@@ -245,21 +299,18 @@
 
     <!-- Bottom Thumb Bar -->
     <nav class="bottom-bar" id="bottomBar">
-      <button class="nav-btn" id="btnPromptSheet" type="button">
-        <span class="nav-icon">✏️</span>
-        <span class="nav-label">提示词</span>
+      <button class="nav-btn" id="btnPromptSheet" aria-controls="sheetPrompt" aria-expanded="false">
+        <svg class="ico" aria-hidden="true"><use href="#i-edit"/></svg><span class="nav-label">提示词</span><span id="pinDot" class="hidden" aria-label="固定词已启用"></span>
       </button>
-      <button class="nav-btn" id="btnParamsSheet" type="button">
-        <span class="nav-icon">🎛️</span>
-        <span class="nav-label" id="paramsLabel">LoRA/参数</span>
+      <button class="nav-btn" id="btnParamsSheet" aria-controls="sheetParams" aria-expanded="false">
+        <svg class="ico" aria-hidden="true"><use href="#i-params"/></svg><span class="nav-label" id="paramsLabel">LoRA/参数</span>
         <span class="badge hidden" id="loraBadge">0</span>
       </button>
-      <button class="nav-btn primary-paste" id="btnPasteGen" type="button">
-        <span class="nav-icon">📋</span>
-        <span class="nav-label">粘贴生图</span>
+      <button class="nav-btn primary-paste" id="btnPasteGen">
+        <svg class="ico" aria-hidden="true"><use href="#i-paste"/></svg><span class="nav-label">粘贴生图</span>
       </button>
-      <button class="nav-btn accent-gen" id="btnGenerate" type="button">
-        <span class="nav-icon" id="genIcon">✨</span>
+      <button class="nav-btn accent-gen" id="btnGenerate">
+        <svg class="ico" aria-hidden="true"><use id="genIcon" href="#i-spark"/></svg>
         <span class="nav-label" id="genLabel">生图</span>
       </button>
     </nav>
@@ -267,8 +318,8 @@
     <!-- Fallback Paste Modal (for iOS / restricted clipboard browsers) -->
     <div class="modal hidden" id="pasteModal">
       <div class="modal-card">
-        <div class="modal-title">📋 轻点下方框粘贴，松手即生图</div>
-        <textarea id="pasteFallbackBox" rows="4" placeholder="在这里长按「粘贴」即可自动开始生图..."></textarea>
+        <div class="modal-title" id="pasteTitle">粘贴后立即生图</div>
+        <textarea id="pasteFallbackBox" rows="4" aria-label="粘贴正文" placeholder="在这里长按粘贴"></textarea>
         <div class="modal-actions">
           <button class="chip-btn" id="btnPasteCancel">取消</button>
           <button class="chip-btn primary-chip" id="btnPasteConfirm">粘贴并生图</button>
@@ -280,7 +331,7 @@
     <div class="modal hidden" id="galleryModal">
       <div class="modal-card gallery-card">
         <div class="sheet-header">
-          <span>🖼️ 最近生图记录</span>
+          <span>最近生图</span>
           <button class="text-btn" id="btnCloseGallery">关闭</button>
         </div>
         <div class="gallery-grid" id="galleryGrid"></div>
@@ -291,15 +342,15 @@
     <div class="lightbox hidden" id="lightbox">
       <img id="lightboxImg" alt="高清大图" />
       <div class="lightbox-actions">
-        <button class="chip-btn" id="btnLightboxSave">⬇ 保存原图</button>
+        <button class="chip-btn" id="btnLightboxSave"><svg class="ico" aria-hidden="true"><use href="#i-save"/></svg>保存原图</button>
         <button class="chip-btn" id="btnLightboxClose">关闭</button>
       </div>
     </div>
 
     <!-- Toast Notification -->
-    <div class="toast hidden" id="toast"></div>
+    <div class="toast hidden" id="toast" role="status"></div>
   </div>
 
-  <script src="/mobile/assets/app.js?v=1.5-moss"></script>
+  <script src="/mobile/assets/app.js?v=2.0"></script>
 </body>
 </html>
