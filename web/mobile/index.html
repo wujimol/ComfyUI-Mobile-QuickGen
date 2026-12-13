@@ -7,7 +7,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <title>画室 3.0 · QuickGen</title>
-  <link rel="stylesheet" href="/mobile/assets/style.css?v=3.0.0" />
+  <link rel="stylesheet" href="/mobile/assets/style.css?v=3.1.0" />
 </head>
 <body>
   <svg width="0" height="0" aria-hidden="true" style="position:absolute">
@@ -186,10 +186,10 @@
         </div>
         <div id="page-fixed" class="editor-page hidden">
           <div class="field-head">
-            <label for="fixedPrefix">前缀 <small>放在正文前</small></label>
+            <label for="fixedPrefix">固定前缀 <small>LoRA 与常用提示词</small></label>
             <button class="text-btn muted" data-clear="fixedPrefix">清空</button>
           </div>
-          <textarea id="fixedPrefix" rows="3" placeholder="例如 @hgkstyle 或常用的角色描述"></textarea>
+          <textarea id="fixedPrefix" rows="4" placeholder="添加的 LoRA 会放在这里，也可以写常用提示词"></textarea>
           <div class="field-head mt8">
             <label for="fixedSuffix">后缀 <small>放在正文后</small></label>
             <button class="text-btn muted" data-clear="fixedSuffix">清空</button>
@@ -389,6 +389,6 @@
     <div class="toast hidden" id="toast" role="status"></div>
   </div>
 
-  <script src="/mobile/assets/app.js?v=3.0.1"></script>
+  <script src="/mobile/assets/app.js?v=3.1.0"></script>
 </body>
 </html>

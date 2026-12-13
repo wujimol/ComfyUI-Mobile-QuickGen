@@ -543,6 +543,7 @@
       state={...loadState(),posPrompt,negPrompt,fixedPrefix,fixedSuffix,fixedEnabled,seed};
     }
     Object.assign(state,readConfig(config));
+    if(state.loras.some(l=>l.enabled))state.fixedEnabled=true;
     // Replace linked weights when a preset changes. Keep the surrounding prose.
     const selected=new Map(state.loras.map(item=>[item.name,item]));
     for(const tag of scanTags().reverse()){
@@ -705,6 +706,70 @@
   // The panel is the only source of weights for inference. A completed tag
   // links one row to its text, without making unrelated panel rows transient.
   const tagPattern=()=>/<lora:([^:<>\r\n]+)(?::([+-]?\d*\.?\d+))?(?::([+-]?\d*\.?\d+))?>/gi;
+  // Keep the first paragraph reserved for LoRAs. Leave the original spelling
+  // (including an optional CLIP weight) and all non-tag lines intact.
+  function collectLoraParagraph(text,group) {
+    if(!/<lora:/i.test(text))return text;
+    const lines=[];
+    for(const line of text.split("\n")){
+      const matches=Array.from(line.matchAll(tagPattern())).filter(m=>
+        m[1].trim()&&!/(?:^|[,，])[ \t]*⦸[^,，]*$/.test(line.slice(0,m.index)));
+      if(!matches.length){lines.push(line);continue;}
+      for(const m of matches){
+        const name=resolveLoraName(m[1]);
+        const key=name||m[1].trim().toLowerCase();
+        group.set(key,m[0]);
+      }
+      let rest=line;
+      for(const m of matches.reverse()){
+        let start=m.index,end=start+m[0].length;
+        const right=rest.slice(end).match(/^[ \t]*[,，][ \t]*/);
+        const left=rest.slice(0,start).match(/[,，][ \t]*$/);
+        if(right)end+=right[0].length;
+        else if(left&&!rest.slice(end).trim())start-=left[0].length;
+        else if(!start||/[ \t]/.test(rest[start-1]))end+=rest.slice(end).match(/^[ \t]*/)[0].length;
+        rest=rest.slice(0,start)+rest.slice(end);
+      }
+      if(rest.trim())lines.push(rest);
+    }
+    return lines.join("\n");
+  }
+  function arrangeTags(adopt=false,force=false){
+    const fixed=$("fixedPrefix");
+    const incoming=tagPattern().test(state.posPrompt);
+    if(!state.fixedEnabled){
+      if(!incoming)return;
+      state.fixedEnabled=true;
+      showToast("已将 LoRA 移入前缀并启用固定词");
+    }
+    if(!force&&!adopt&&!incoming&&document.activeElement===fixed)return;
+    const tags=new Map();
+    const plain=collectLoraParagraph(state.fixedPrefix,tags);
+    const suffix=collectLoraParagraph(state.fixedSuffix,tags);
+    // New text pasted into the body takes precedence over an older pinned tag.
+    const body=collectLoraParagraph(state.posPrompt,tags);
+    if(adopt){
+      const hasSpeed=Array.from(tags.keys()).some(n=>tagSpeed(n)===modelFamily()&&tagSpeed(n));
+      for(const item of state.loras){
+        if(!item.name||item.enabled===false||item.tagLinked||tags.has(item.name))continue;
+        if(!bootstrap.loras.includes(item.name)||(hasSpeed&&tagSpeed(item.name)))continue;
+        tags.set(item.name,tagText(item));
+      }
+    }
+    const paragraph=Array.from(tags.values()).join(", ");
+    const prefix=paragraph?paragraph+(plain?"\n"+plain:""):plain;
+    if(prefix===state.fixedPrefix&&body===state.posPrompt&&suffix===state.fixedSuffix)return;
+    state.fixedPrefix=prefix;
+    state.fixedSuffix=suffix;
+    state.posPrompt=body;
+    redrawTags();
+  }
+  function commitPrefix(){
+    if(!bootstrap)return;
+    arrangeTags(false,true);
+    saveState();
+  }
+
   function tagSources(){
     return state.fixedEnabled?["fixedPrefix","posPrompt","fixedSuffix"]:["posPrompt"];
   }
@@ -744,24 +809,32 @@
     state[tag.field]=text.slice(0,start)+next+text.slice(end);
   }
   function redrawTags(){
-    for(const field of tagSources())if($(field).value!==state[field])$(field).value=state[field];
+    for(const field of tagSources()){
+      const input=$(field);
+      if(input.value===state[field])continue;
+      const tail=input.value.length-input.selectionEnd;
+      input.value=state[field];
+      if(document.activeElement===input){
+        const cursor=Math.max(0,input.value.length-tail);
+        input.setSelectionRange(cursor,cursor);
+      }
+    }
     updateEditor();
   }
   // Only write into the editor for an explicit panel action. Never replace
   // textarea contents while the user is composing a prompt.
   function writeTag(item,remove=false){
-    const tags=scanTags().filter(t=>t.name===item.name);
     const enabled=!remove&&item.enabled!==false;
+    if(enabled&&!state.fixedEnabled){state.fixedEnabled=true;showToast("已启用固定词，LoRA 将写入前缀");}
+    const tags=scanTags().filter(t=>t.name===item.name);
     if(tags.length)item.tagField=tags[tags.length-1].field;
     for(const tag of tags.reverse())replaceTagText(tag,enabled?tagText(item,tag.raw):"");
     if(enabled&&!tags.length){
-      const field=tagSources().includes(item.tagField)?item.tagField:"posPrompt";
-      const text=state[field]||"";
-      state[field]=text+(text&&!/[,，\n]\s*$/.test(text)?", ":"")+tagText(item);
-      item.tagField=field;
+      state.fixedPrefix+=(state.fixedPrefix?"\n":"")+tagText(item);
+      item.tagField="fixedPrefix";
     }
     item.tagLinked=enabled;
-    if(tags.length||enabled)redrawTags();
+    if(tags.length||enabled){arrangeTags(false,true);redrawTags();}
   }
   function syncSpeedText(add=false){
     const tags=scanTags().filter(t=>tagSpeed(t.name));
@@ -789,8 +862,10 @@
   let tagSnapshot,tagOwner,tagRows;
   function syncPromptRows(){
     if(!bootstrap)return;
-    const key=JSON.stringify([state.mode,state.unet,state.fixedEnabled,...tagSources().map(k=>state[k])]);
-    if(tagOwner===state&&tagSnapshot===key&&tagRows===state.loras)return;
+    const snapshot=()=>JSON.stringify([state.mode,state.unet,state.fixedEnabled,...tagSources().map(k=>state[k])]);
+    const adopt=tagOwner!==state||tagRows!==state.loras;
+    if(!adopt&&tagSnapshot===snapshot())return;
+    arrangeTags(adopt);
     const linked=new Map();
     let fast=null,changed=false;
     const tags=scanTags();
@@ -823,7 +898,7 @@
       else item.clipStrength=t.clip;
     }
     if(changed)state.loras=[...rows.values()];
-    tagOwner=state;tagSnapshot=key;tagRows=state.loras;
+    tagOwner=state;tagSnapshot=snapshot();tagRows=state.loras;
     if(changed)renderLoras();
   }
 
@@ -1312,12 +1387,14 @@
   function editFields(values, notice) {
     const original = state;
     const previous = {};
-    for (const id of Object.keys(values)) previous[id] = state[id];
+    const fields=new Set([...Object.keys(values),"fixedEnabled","fixedPrefix","fixedSuffix","posPrompt"]);
+    for (const id of fields) previous[id]=state[id];
     Object.assign(state, values);
     syncEditor();
     saveState();
+    const after=Array.from(fields,id=>[id,state[id]]);
     if (notice && !storageWarning) showToast(notice, 4600, () => {
-      if (state !== original || Object.keys(values).some(id => state[id] !== values[id])) {
+      if (state !== original || after.some(([id,value])=>state[id]!==value)) {
         showToast("内容已经改变，已保留最新编辑");
         return;
       }
@@ -1550,7 +1627,7 @@
         const after = ta.value.slice(pos);
         const sep = prefix && !prefix.endsWith(" ") && !prefix.endsWith(",") ? " " : "";
         const cleanAfter = after.replace(/^[ \t]*,?[ \t]*/, "");
-        const insert = cleanAfter.startsWith("\n") || cleanAfter.startsWith("\r\n") ? safeTag + "," : safeTag + ", ";
+        const insert = ta.id==="posPrompt"&&/^<lora:/i.test(safeTag)?safeTag:(cleanAfter.startsWith("\n") || cleanAfter.startsWith("\r\n") ? safeTag + "," : safeTag + ", ");
         const nextVal = prefix + sep + insert + cleanAfter;
         ta.value = nextVal;
         state[ta.id] = nextVal;
@@ -1558,7 +1635,7 @@
         saveState();
         bar.classList.add("hidden");
         ta.focus();
-        const caret = nextVal.length - cleanAfter.length;
+        const caret = Math.max(0,ta.value.length - cleanAfter.length);
         ta.setSelectionRange(caret, caret);
       };
       bar.appendChild(btn);
@@ -1645,12 +1722,14 @@
         state[id] = input.value;
         if (wasEmpty && hasFixed()) state.fixedEnabled = true;
         updateEditor();
-        saveState();
+        if(!e.isComposing)saveState();
         if (!e.isComposing && id !== "negPrompt") updateAutocomplete(input);
         else hideAutocomplete();
       };
+      input.oncompositionend=()=>{state[id]=input.value;saveState();updateEditor();};
       input.onfocus = hideAutocomplete;
       input.onblur = () => {
+        if(id==="fixedPrefix")commitPrefix();
         // Leave time for a suggestion tap on touch keyboards.
         setTimeout(() => {
           if ($("acBar").previousElementSibling === input && document.activeElement !== input) hideAutocomplete();

@@ -499,6 +499,13 @@ textarea {
   min-height: 76px;
 }
 textarea::placeholder, input::placeholder { color: #84869e; }
+#fixedPrefix {
+  field-sizing: content;
+  min-height: 7.5em;
+  max-height: max(7.5em, 32dvh);
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+}
 textarea:focus, .text-input:focus, select:focus, input[type="number"]:focus {
   border-color: var(--primary-2);
   box-shadow: 0 0 0 3px var(--tint);
