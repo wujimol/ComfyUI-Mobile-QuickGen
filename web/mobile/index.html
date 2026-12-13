@@ -7,7 +7,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <title>画室 3.0 · QuickGen</title>
-  <link rel="stylesheet" href="/mobile/assets/style.css?v=3.1.0" />
+  <link rel="stylesheet" href="/mobile/assets/style.css?v=3.2.0" />
 </head>
 <body>
   <svg width="0" height="0" aria-hidden="true" style="position:absolute">
@@ -42,16 +42,6 @@
     </header>
 
 
-    <section class="model-deck hidden" id="modelDeck" aria-label="底模与加速">
-      <div class="model-line">
-        <div id="modelKeys" role="group" aria-label="切换底模"></div>
-        <button class="mix-key" id="btnMix" aria-controls="sheetMix" aria-expanded="false"><svg class="ico"><use href="#i-history"/></svg>预设</button>
-      </div>
-      <div class="tune-line">
-        <select id="speedPick" aria-label="加速方案"></select>
-        <button id="quickSteps"></button><button id="quickCfg"></button>
-      </div>
-    </section>
     <!-- Main Image Viewer -->
     <main class="stage" id="stage">
       <div class="image-wrap" id="imageWrap">
@@ -83,26 +73,40 @@
         </div>
       </div>
 
-      <!-- Image Counter & Seed Badge -->
-      <div class="image-meta hidden" id="imageMeta">
-        <span id="imageIndexText">1 / 1</span>
-      </div>
+      <section class="model-deck hidden" id="modelDeck" aria-label="底模与加速">
+        <div class="model-line">
+          <div id="modelKeys" role="group" aria-label="切换底模"></div>
+          <button class="mix-key" id="btnMix" aria-controls="sheetMix" aria-expanded="false"><svg class="ico"><use href="#i-history"/></svg>预设</button>
+        </div>
+        <div class="tune-line">
+          <select id="speedPick" aria-label="加速方案"></select>
+          <button id="quickSteps"></button><button id="quickCfg"></button>
+        </div>
+        <div class="prompt-peek">
+          <button id="openPositive"><b>正面</b><span id="positivePeek"></span></button>
+          <button id="openNegative"><b>负面</b><span id="negativePeek"></span></button>
+        </div>
+      </section>
+
+      <button class="image-meta hidden" id="imageMeta" aria-expanded="false" aria-controls="filmstrip" aria-label="显示或收起缩略图">
+        <svg class="ico" aria-hidden="true"><use href="#i-history"/></svg><span id="imageIndexText">1 / 1</span>
+      </button>
 
       <!-- Filmstrip Thumbnails -->
-      <div class="filmstrip" id="filmstrip"></div>
+      <div class="filmstrip hidden" id="filmstrip"></div>
     </main>
 
 
     <div class="quick-dock hidden" id="quickDock">
-      <div class="prompt-peek">
-        <button id="openPositive"><b>正面</b><span id="positivePeek"></span></button>
-        <button id="openNegative"><b>负面</b><span id="negativePeek"></span></button>
-      </div>
-      <button id="openStyles" aria-controls="sheetStyles" aria-expanded="false">
-        <svg class="ico"><use href="#i-params"/></svg><span id="styleSummary">画风 LoRA</span>
-        <span id="loraBadge" class="count-dot">0</span><span class="chev">›</span>
+      <button id="toggleDeck" aria-controls="modelDeck" aria-expanded="false">
+        <strong id="compactModel"></strong><span id="compactSpeed"></span><span id="compactSteps"></span>
+        <svg class="ico" aria-hidden="true"><use href="#i-down"/></svg>
       </button>
-      <button id="quickSize"><span id="quickPixels"></span><span class="chev">›</span></button>
+      <button id="openStyles" aria-controls="sheetStyles" aria-expanded="false">
+        <span>LoRA</span>
+        <span id="loraBadge" class="count-dot">0</span>
+      </button>
+      <button id="quickSize"><span id="quickPixels"></span></button>
     </div>
     <div class="sheet-backdrop hidden" id="sheetBackdrop"></div>
     <section class="bottom-sheet hidden" id="sheetStyles" aria-label="画风 LoRA">
@@ -389,6 +393,6 @@
     <div class="toast hidden" id="toast" role="status"></div>
   </div>
 
-  <script src="/mobile/assets/app.js?v=3.1.0"></script>
+  <script src="/mobile/assets/app.js?v=3.2.0"></script>
 </body>
 </html>

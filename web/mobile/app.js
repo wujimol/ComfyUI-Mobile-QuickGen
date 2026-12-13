@@ -130,6 +130,15 @@
     return "/view?" + p.toString();
   }
 
+  // Neither overlay takes space from the fitted image.
+  function setPreviewOverlay(id = null) {
+    for (const [panel, trigger] of [["filmstrip", "imageMeta"], ["modelDeck", "toggleDeck"]]) {
+      $(panel).classList.toggle("hidden", id !== panel);
+      $(trigger).setAttribute("aria-expanded", String(id === panel));
+    }
+    if (id === "filmstrip") renderFilmstrip();
+  }
+
   function renderMainImage() {
     const img = $("mainImage");
     const empty = $("emptyState");
@@ -141,6 +150,7 @@
       empty.classList.remove("hidden");
       meta.classList.add("hidden");
       strip.innerHTML = "";
+      if (!strip.classList.contains("hidden")) setPreviewOverlay();
       return;
     }
 
@@ -153,18 +163,27 @@
     meta.classList.remove("hidden");
     $("imageIndexText").textContent = `${currentIndex + 1} / ${recentImages.length}`;
 
-    strip.innerHTML = "";
-    recentImages.slice(0, 24).forEach((item, idx) => {
+    if (!strip.classList.contains("hidden")) renderFilmstrip();
+  }
+
+  function renderFilmstrip() {
+    const strip = $("filmstrip");
+    strip.replaceChildren();
+    recentImages.forEach((item, idx) => {
       const th = document.createElement("img");
       th.className = "thumb" + (idx === currentIndex ? " active" : "");
-      th.src = imageUrl(item);
+      th.alt = "第 " + (idx + 1) + " 张";
       th.loading = "lazy";
+      th.src = imageUrl(item);
       th.onclick = () => {
         currentIndex = idx;
+        setPreviewOverlay();
         renderMainImage();
       };
       strip.appendChild(th);
     });
+    const current = strip.children[currentIndex];
+    if (current) strip.scrollLeft = current.offsetLeft - (strip.clientWidth - current.offsetWidth) / 2;
   }
 
   async function refreshRecent(selectFirst = false) {
@@ -384,7 +403,6 @@
   }
   function renderDeck() {
     if(!bootstrap)return;
-    $("modelDeck").classList.remove("hidden");
     $("quickDock").classList.remove("hidden");
     const keys=$("modelKeys"),select=$("speedPick");
     keys.replaceChildren();select.replaceChildren();
@@ -408,9 +426,14 @@
   function updateDeck() {
     $("quickSteps").textContent=state.steps+" 步";
     $("quickCfg").textContent="CFG "+Number(state.cfg).toFixed(1);
-    $("quickPixels").textContent=state.width+" × "+state.height;
+    $("quickPixels").textContent=state.width+"×"+state.height;
+    const model=moss?labels[kind(state.unet)]:short(state.mode==="ckpt"?state.ckpt:state.unet);
+    $("compactModel").textContent=model||"底模";
+    $("compactSpeed").textContent=moss?speedName(speed()?.name):"";
+    $("compactSteps").textContent=state.steps+" 步";
+    $("toggleDeck").setAttribute("aria-label","切换模型与加速，当前 "+model+" "+$("compactSpeed").textContent+" "+state.steps+" 步");
     const enabled=styles().filter(x=>x.enabled);
-    $("styleSummary").textContent=enabled.length?short(enabled[0].name):"画风 LoRA";
+    $("openStyles").title=enabled.map(x=>short(x.name)).join("、")||"画风 LoRA";
     $("loraBadge").textContent=String(enabled.length);
     $("styleCount").textContent=enabled.length+" 个启用";
   }
@@ -617,6 +640,15 @@
     } catch {if(id===pullId)host.textContent="读取失败，请确认电脑和手机连接同一台 ComfyUI 后刷新。";}
   }
   function bindDeck() {
+    for(const [trigger,panel] of [["imageMeta","filmstrip"],["toggleDeck","modelDeck"]]){
+      $(trigger).onclick=()=>setPreviewOverlay($(panel).classList.contains("hidden")?panel:null);
+    }
+    document.addEventListener("click",e=>{
+      if(e.target.closest("#toggleDeck,#imageMeta,#modelDeck,#filmstrip"))return;
+      if($("modelDeck").classList.contains("hidden")&&$("filmstrip").classList.contains("hidden"))return;
+      setPreviewOverlay();
+      if(e.target.closest("#imageWrap"))e.stopPropagation();
+    },true);
     $("openPositive").onclick=()=>{
       toggleSheet("sheetPrompt");
       $("posPrompt").focus();
@@ -688,6 +720,7 @@
   }
 
   function toggleSheet(targetId) {
+    setPreviewOverlay();
     const sheets = ["sheetPrompt", "sheetParams", "sheetStyles", "sheetMix"];
     const next = activeSheet === targetId ? null : targetId;
     activeSheet = next;
@@ -1871,6 +1904,7 @@
       if (e.key !== "Escape") return;
       if (!$("pasteModal").classList.contains("hidden")) closePasteModal();
       else if (activeSheet) toggleSheet(null);
+      else setPreviewOverlay();
     });
   }
 
