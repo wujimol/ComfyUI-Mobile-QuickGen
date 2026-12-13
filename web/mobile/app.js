@@ -85,6 +85,7 @@
   }
 
   function saveState() {
+    syncPromptRows();
     try {
       localStorage.setItem(storageKey(), JSON.stringify(state));
       storageWarning = false;
@@ -300,6 +301,7 @@
       if(!setupMoss(model,requested)){
         state=prior;moss=was;syncUIFromState();return;
       }
+      syncSpeedText(!!requested);
     } else {
       if(unet)Object.assign(state,{mode:"split",unet});
       initDefaultsFromBootstrap();
@@ -422,7 +424,7 @@
     for(const el of [range,value])el.setAttribute("aria-label",short(slot.name)+" 强度");
     function commit(n) {
       if(Number.isFinite(n))slot.strength=Math.max(-10,Math.min(10,Math.round(n*100)/100));
-      delete slot.clipStrength;
+      writeTag(slot);
       range.min=Math.min(0,slot.strength);range.max=Math.max(2,slot.strength);
       range.value=slot.strength;value.value=Number(slot.strength).toFixed(2);
       saveState();
@@ -442,7 +444,9 @@
     if(!list.length)host.append(node("p",q?"没有匹配的可添加画风":"没有更多画风","hint"));
     for(const name of list){
       const b=button("",()=>{
-        state.loras.push({name,strength:0.8,enabled:true});
+        const added={name,strength:0.8,enabled:true};
+        state.loras.push(added);
+        writeTag(added);
         $("styleQuery").value="";saveState();renderLoras();
         $("loraList").lastElementChild?.scrollIntoView({block:"nearest"});
       },"library-item");
@@ -458,6 +462,8 @@
       const installed=allowed.has(slot.name);
       const toggle=button("",()=>{
         slot.enabled=!slot.enabled;
+        if(slot.enabled&&slot.strength===0){slot.strength=1;card.lastElementChild.replaceWith(strengthControl(slot));}
+        writeTag(slot);
         toggle.setAttribute("aria-checked",String(slot.enabled));
         card.classList.toggle("off",!slot.enabled);saveState();updateDeck();
       },"switch");
@@ -466,9 +472,12 @@
       toggle.disabled=!installed&&!slot.enabled;
       const remove=button("×",()=>{
         const index=state.loras.indexOf(slot);
+        const owner=state,linked=slot.tagLinked;
+        writeTag(slot,true);
         state.loras.splice(index,1);saveState();renderLoras();
         showToast("已移除 "+short(slot.name),3200,()=>{
-          if(!state.loras.some(l=>l.name===slot.name)&&availableLoras().includes(slot.name)){
+          if(owner===state&&!state.loras.some(l=>l.name===slot.name)&&availableLoras().includes(slot.name)){
+            if(linked)writeTag(slot);
             state.loras.splice(index,0,slot);saveState();renderLoras();
           }
         });
@@ -534,6 +543,12 @@
       state={...loadState(),posPrompt,negPrompt,fixedPrefix,fixedSuffix,fixedEnabled,seed};
     }
     Object.assign(state,readConfig(config));
+    // Replace linked weights when a preset changes. Keep the surrounding prose.
+    const selected=new Map(state.loras.map(item=>[item.name,item]));
+    for(const tag of scanTags().reverse()){
+      const item=selected.get(tag.name);
+      replaceTagText(tag,item?.enabled?tagText(item,tag.raw):"");
+    }
     rememberRecipe();profileURL();saveState();syncUIFromState();toggleSheet(null);
     showToast("已应用组合 · "+state.steps+" 步，提示词已保留");
   }
@@ -629,6 +644,7 @@
   }
 
   function syncUIFromState() {
+    syncPromptRows();
     syncEditor();
 
     $("widthInput").value = state.width;
@@ -686,8 +702,133 @@
     if (next === "sheetPrompt") showEditorPage("main");
   }
 
+  // The panel is the only source of weights for inference. A completed tag
+  // links one row to its text, without making unrelated panel rows transient.
+  const tagPattern=()=>/<lora:([^:<>\r\n]+)(?::([+-]?\d*\.?\d+))?(?::([+-]?\d*\.?\d+))?>/gi;
+  function tagSources(){
+    return state.fixedEnabled?["fixedPrefix","posPrompt","fixedSuffix"]:["posPrompt"];
+  }
+  function tagSpeed(name){return accelerator(name);}
+  function modelFamily(){return state.mode==="ckpt"?"":kind(state.unet);}
+  function scanTags(){
+    const tags=[];
+    for(const field of tagSources()){
+      const text=state[field]||"";
+      for(const match of text.matchAll(tagPattern())){
+        const start=match.index, end=start+match[0].length;
+        if(/(?:^|[,，\n])[ \t]*⦸[^,，\n]*$/.test(text.slice(0,start)))continue;
+        const name=resolveLoraName(match[1]);
+        const strength=Number(match[2]??1),clip=match[3]===undefined?undefined:Number(match[3]);
+        if(!name||!Number.isFinite(strength)||(clip!==undefined&&!Number.isFinite(clip)))continue;
+        tags.push({field,start,end,name,raw:match[1],strength,clip});
+      }
+    }
+    return tags;
+  }
+  function tagText(item,raw){
+    const stem=short(item.name);
+    const label=raw||(resolveLoraName(stem)===item.name?stem:item.name);
+    return "<lora:"+label+":"+item.strength+(item.clipStrength==null?"":":"+item.clipStrength)+">";
+  }
+  function replaceTagText(tag,next){
+    const text=state[tag.field];
+    let {start,end}=tag;
+    if(!next){
+      const after=text.slice(end).match(/^[ \t]*[,，][ \t]*/);
+      const before=text.slice(0,start).match(/[,，][ \t]*$/);
+      if(after)end+=after[0].length;
+      else if(before)start-=before[0].length;
+      else if((start===0||text[start-1]==="\n")&&text[end]==="\n")end++;
+      else if(end===text.length&&text[start-1]==="\n")start--;
+    }
+    state[tag.field]=text.slice(0,start)+next+text.slice(end);
+  }
+  function redrawTags(){
+    for(const field of tagSources())if($(field).value!==state[field])$(field).value=state[field];
+    updateEditor();
+  }
+  // Only write into the editor for an explicit panel action. Never replace
+  // textarea contents while the user is composing a prompt.
+  function writeTag(item,remove=false){
+    const tags=scanTags().filter(t=>t.name===item.name);
+    const enabled=!remove&&item.enabled!==false;
+    if(tags.length)item.tagField=tags[tags.length-1].field;
+    for(const tag of tags.reverse())replaceTagText(tag,enabled?tagText(item,tag.raw):"");
+    if(enabled&&!tags.length){
+      const field=tagSources().includes(item.tagField)?item.tagField:"posPrompt";
+      const text=state[field]||"";
+      state[field]=text+(text&&!/[,，\n]\s*$/.test(text)?", ":"")+tagText(item);
+      item.tagField=field;
+    }
+    item.tagLinked=enabled;
+    if(tags.length||enabled)redrawTags();
+  }
+  function syncSpeedText(add=false){
+    const tags=scanTags().filter(t=>tagSpeed(t.name));
+    const current=state.loras.find(l=>l.enabled!==false&&tagSpeed(l.name)===modelFamily()&&tagSpeed(l.name));
+    if(!tags.length&&!add)return;
+    for(const tag of tags.reverse())replaceTagText(tag,current?tagText(current):"");
+    if(current){
+      if(!tags.length)return writeTag(current);
+      current.tagLinked=true;
+      current.tagField=tags[0].field;
+    }
+    if(tags.length)redrawTags();
+  }
+  function setTagSpeed(name){
+    rememberRecipe();
+    if(!setupMoss(state.unet,name))return false;
+    $("stepsRange").value=$("stepsVal").textContent=state.steps;
+    $("cfgRange").value=state.cfg;
+    $("cfgVal").textContent=Number(state.cfg).toFixed(1);
+    $("samplerSelect").value=state.sampler;
+    $("schedulerSelect").value=state.scheduler;
+    renderDeck();
+    return true;
+  }
+  let tagSnapshot,tagOwner,tagRows;
+  function syncPromptRows(){
+    if(!bootstrap)return;
+    const key=JSON.stringify([state.mode,state.unet,state.fixedEnabled,...tagSources().map(k=>state[k])]);
+    if(tagOwner===state&&tagSnapshot===key&&tagRows===state.loras)return;
+    const linked=new Map();
+    let fast=null,changed=false;
+    const tags=scanTags();
+    const allowed=tags.length?new Set(availableLoras()):null;
+    for(const t of tags){
+      const family=tagSpeed(t.name);
+      if(!family&&!allowed.has(t.name))continue;
+      if(family){
+        if(family===modelFamily())fast=t;
+      }else linked.set(t.name,t);
+    }
+    const running=state.loras.find(l=>l.enabled!==false&&tagSpeed(l.name));
+    const desired=fast&&fast.strength!==0?fast.name:"";
+    if((fast||running?.tagLinked)&&(running?.name||"")!==desired){
+      if(setTagSpeed(desired))changed=true;
+    }
+    if(fast&&desired&&state.loras.some(l=>l.name===desired&&l.enabled!==false))linked.set(desired,fast);
+    const rows=new Map();
+    for(const item of state.loras){
+      if((item.tagLinked&&!linked.has(item.name))||rows.has(item.name)){changed=true;continue;}
+      rows.set(item.name,item);
+    }
+    for(const [name,t] of linked){
+      let item=rows.get(name);
+      if(!item){item={name};rows.set(name,item);changed=true;}
+      const enabled=t.strength!==0;
+      if(item.enabled!==enabled||item.strength!==t.strength||item.clipStrength!==t.clip)changed=true;
+      Object.assign(item,{enabled,strength:t.strength,tagLinked:true,tagField:t.field});
+      if(t.clip===undefined)delete item.clipStrength;
+      else item.clipStrength=t.clip;
+    }
+    if(changed)state.loras=[...rows.values()];
+    tagOwner=state;tagSnapshot=key;tagRows=state.loras;
+    if(changed)renderLoras();
+  }
+
   function resolveLoraName(rawName) {
-    const all = availableLoras();
+    const all = bootstrap?.loras||[];
     const q = (rawName || "").trim();
     if (!q || !all.length) return null;
     const ql = q.toLowerCase();
@@ -696,21 +837,22 @@
     const stripExt = (s) => s.replace(/\.(safetensors|ckpt|pt)$/i, "").toLowerCase();
     const baseOf = (s) => stripExt(s.split(/[\\/]/).pop());
     const qStem = baseOf(q);
-    if(accelerator(q)||bootstrap?.loras.some(n=>accelerator(n)&&baseOf(n)===qStem))return null;
-    hit = all.find((x) => stripExt(x) === stripExt(q) || baseOf(x) === qStem);
-    if (hit) return hit;
-    return all.find((x) => x.toLowerCase().includes(ql)) || null;
+    hit = all.find(x=>stripExt(x)===stripExt(q));
+    if(hit)return hit;
+    const candidates=all.filter(x=>baseOf(x)===qStem);
+    if(candidates.length)return candidates.length===1?candidates[0]:null;
+    return null;
   }
 
   function extractPromptLoras(text) {
     const found = [];
     const missing = [];
-    const re = /<lora:([^:>]+)(?::([+-]?\d*\.?\d+))?(?::([+-]?\d*\.?\d+))?>/gi;
+    const re = tagPattern();
     const cleanedRaw = (text || "").replace(re, (_, rawName, w1, w2) => {
       const matched = resolveLoraName(rawName);
       const strength = w1 !== undefined ? parseFloat(w1) : 1.0;
       const clipStr = w2 !== undefined ? parseFloat(w2) : strength;
-      if (matched) {
+      if (matched && (accelerator(matched)?matched===speed()?.name:availableLoras().includes(matched))) {
         if (!isNaN(strength) && strength !== 0) {
           found.push({ name: matched, strength, clipStrength: isNaN(clipStr) ? strength : clipStr });
         }
@@ -739,14 +881,13 @@
       saveState();
     }
 
-    const { cleaned: posClean, found: promptLoras, missing: missingLoras } = preparePositive();
+    const { cleaned: posClean, missing: missingLoras } = preparePositive();
     if (missingLoras.length) showToast("已跳过未安装或不兼容的 LoRA：" + missingLoras.join(", "), 3500);
 
     const loraMap = new Map();
     state.loras
       .filter((l) => l.enabled && l.name)
       .forEach((l) => loraMap.set(l.name, { name: l.name, strength: Number(l.strength), clipStrength: Number(l.clipStrength ?? l.strength) }));
-    promptLoras.forEach((l) => loraMap.set(l.name, l));
     const activeLoras = Array.from(loraMap.values());
     const graph = {};
     let nextId = 1;
@@ -775,7 +916,7 @@
             clip: clipRef,
             lora_name: lora.name,
             strength_model: Number(lora.strength),
-            strength_clip: Number(lora.strength),
+            strength_clip: Number(lora.clipStrength ?? lora.strength),
           },
         };
         modelRef = [lid, 0];
@@ -1143,7 +1284,7 @@
       $("previewNegWrap").classList.toggle("hidden", !state.negPrompt.trim());
       $("previewNeg").value = state.negPrompt;
       const notes = [];
-      if (result.found.length) notes.push("提示词中单独挂载的 LoRA · " + result.found.map(l => l.name + " × " + l.strength).join("、"));
+      if (result.found.length) notes.push("已同步到面板的 LoRA · " + result.found.map(l => l.name + " × " + l.strength).join("、"));
       if (result.missing.length) notes.push("未匹配，已跳过 " + result.missing.join("、"));
       $("loraInfo").textContent = notes.join("\n");
     }
