@@ -3,11 +3,11 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
-  <meta name="theme-color" content="#101018" />
+  <meta name="theme-color" content="#10131d" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <title>手机画室 · QuickGen</title>
-  <link rel="stylesheet" href="/mobile/assets/style.css?v=2.0" />
+  <title>画室 3.0 · QuickGen</title>
+  <link rel="stylesheet" href="/mobile/assets/style.css?v=3.0.0" />
 </head>
 <body>
   <svg width="0" height="0" aria-hidden="true" style="position:absolute">
@@ -41,6 +41,17 @@
       </div>
     </header>
 
+
+    <section class="model-deck hidden" id="modelDeck" aria-label="底模与加速">
+      <div class="model-line">
+        <div id="modelKeys" role="group" aria-label="切换底模"></div>
+        <button class="mix-key" id="btnMix" aria-controls="sheetMix" aria-expanded="false"><svg class="ico"><use href="#i-history"/></svg>预设</button>
+      </div>
+      <div class="tune-line">
+        <select id="speedPick" aria-label="加速方案"></select>
+        <button id="quickSteps"></button><button id="quickCfg"></button>
+      </div>
+    </section>
     <!-- Main Image Viewer -->
     <main class="stage" id="stage">
       <div class="image-wrap" id="imageWrap">
@@ -81,8 +92,47 @@
       <div class="filmstrip" id="filmstrip"></div>
     </main>
 
-    <!-- Backdrop for Collapsible Sheets -->
+
+    <div class="quick-dock hidden" id="quickDock">
+      <div class="prompt-peek">
+        <button id="openPositive"><b>正面</b><span id="positivePeek"></span></button>
+        <button id="openNegative"><b>负面</b><span id="negativePeek"></span></button>
+      </div>
+      <button id="openStyles" aria-controls="sheetStyles" aria-expanded="false">
+        <svg class="ico"><use href="#i-params"/></svg><span id="styleSummary">画风 LoRA</span>
+        <span id="loraBadge" class="count-dot">0</span><span class="chev">›</span>
+      </button>
+      <button id="quickSize"><span id="quickPixels"></span><span class="chev">›</span></button>
+    </div>
     <div class="sheet-backdrop hidden" id="sheetBackdrop"></div>
+    <section class="bottom-sheet hidden" id="sheetStyles" aria-label="画风 LoRA">
+      <div class="sheet-handle-bar"><div class="sheet-handle"></div>
+        <div class="sheet-header"><strong>画风 LoRA <span class="model-tag" id="styleCount"></span></strong>
+          <button class="text-btn" data-close="sheetStyles">完成</button></div>
+        <input id="styleQuery" type="search" class="text-input" placeholder="搜索可添加的 LoRA…" aria-label="搜索可添加的 LoRA" autocomplete="off" />
+      </div>
+      <div class="sheet-body">
+        <div id="styleResults"></div>
+        <div id="loraList" class="lora-list"></div>
+        <details id="styleCatalog"><summary>浏览全部可用画风</summary><div id="styleLibrary"></div></details>
+        <div id="speedWeight"></div>
+      </div>
+    </section>
+    <section class="bottom-sheet hidden" id="sheetMix" aria-label="组合预设">
+      <div class="sheet-handle-bar"><div class="sheet-handle"></div>
+        <div class="sheet-header"><strong>组合预设</strong><button class="text-btn" data-close="sheetMix">完成</button></div>
+      </div>
+      <div class="sheet-body">
+        <div class="inbox"><div class="field-head"><strong><svg class="ico"><use href="#i-screen"/></svg> 电脑发来的配置</strong>
+          <button class="text-btn" id="pullMix">刷新</button></div><div id="desktopMix" aria-live="polite"></div></div>
+        <div class="field-head mt12"><strong>我的预设</strong><small>保存在本机浏览器</small></div>
+        <form id="mixForm"><input class="text-input" id="mixName" placeholder="给当前组合起个名字" maxlength="32" required autocomplete="off" aria-label="组合名称" />
+          <button class="chip-btn primary-chip">保存当前</button></form>
+        <p class="hint">保留正文、固定词和种子，仅切换模型、画风、画幅与采样设置。</p>
+        <div id="mixList"></div>
+      </div>
+    </section>
+
 
     <section class="bottom-sheet hidden" id="sheetPrompt" aria-label="提示词">
       <div class="sheet-handle-bar">
@@ -172,27 +222,15 @@
     </section>
 
     <!-- Collapsible Sheet 2: LoRA & Parameters -->
-    <section class="bottom-sheet hidden" id="sheetParams" aria-label="LoRA与参数">
+    <section class="bottom-sheet hidden" id="sheetParams" aria-label="画幅与采样">
       <div class="sheet-handle-bar" data-close="sheetParams">
         <div class="sheet-handle"></div>
         <div class="sheet-header">
-          <strong>LoRA 与生图参数</strong>
+          <strong>画幅与采样</strong>
           <button class="text-btn" data-close="sheetParams">收起</button>
         </div>
       </div>
       <div class="sheet-body">
-        <div class="mode-tabs hidden" id="modelProfiles" role="group" aria-label="模型预设" style="margin-bottom:12px">
-          <button type="button" class="mode-tab" id="profileAnima">Anima</button>
-          <button type="button" class="mode-tab" id="profileMoss">MOSS · 8 步</button>
-        </div>
-
-        <!-- LoRA Section -->
-        <div class="field-head">
-          <label>LoRA 挂载列表</label>
-          <button class="chip-btn primary-chip" id="btnAddLora">+ 添加 LoRA</button>
-        </div>
-        <div id="loraList" class="lora-list"></div>
-
         <!-- Aspect Presets -->
         <div class="field-head mt12">
           <label>画面分辨率 (<span id="resSummary">832 × 1216</span>)</label>
@@ -217,14 +255,14 @@
         </div>
 
         <!-- Core Sampler Params -->
-        <div class="card-block mt12">
+        <div class="card-block mt12" id="samplingBlock">
           <div class="slider-row">
             <span>步数 (Steps): <strong id="stepsVal">10</strong></span>
-            <input type="range" id="stepsRange" min="1" max="50" step="1" />
+            <input type="range" id="stepsRange" min="1" max="150" step="1" />
           </div>
           <div class="slider-row">
             <span>引导 (CFG): <strong id="cfgVal">1.0</strong></span>
-            <input type="range" id="cfgRange" min="1.0" max="12.0" step="0.5" />
+            <input type="range" id="cfgRange" min="0.1" max="30" step="0.1" />
           </div>
           <div class="grid-2 mt8">
             <label class="select-group">
@@ -303,8 +341,8 @@
         <svg class="ico" aria-hidden="true"><use href="#i-edit"/></svg><span class="nav-label">提示词</span><span id="pinDot" class="hidden" aria-label="固定词已启用"></span>
       </button>
       <button class="nav-btn" id="btnParamsSheet" aria-controls="sheetParams" aria-expanded="false">
-        <svg class="ico" aria-hidden="true"><use href="#i-params"/></svg><span class="nav-label" id="paramsLabel">LoRA/参数</span>
-        <span class="badge hidden" id="loraBadge">0</span>
+        <svg class="ico" aria-hidden="true"><use href="#i-params"/></svg><span class="nav-label" id="paramsLabel">参数</span>
+
       </button>
       <button class="nav-btn primary-paste" id="btnPasteGen">
         <svg class="ico" aria-hidden="true"><use href="#i-paste"/></svg><span class="nav-label">粘贴生图</span>
@@ -351,6 +389,6 @@
     <div class="toast hidden" id="toast" role="status"></div>
   </div>
 
-  <script src="/mobile/assets/app.js?v=2.0"></script>
+  <script src="/mobile/assets/app.js?v=3.0.0"></script>
 </body>
 </html>
