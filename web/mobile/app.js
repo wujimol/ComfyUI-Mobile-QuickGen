@@ -387,7 +387,7 @@
       state.scheduler = bootstrap.schedulers.includes("simple") ? "simple" : bootstrap.schedulers[0];
     }
 
-    if (!state.loras.length && bootstrap.loras.length) {
+    if (!state.stylesEdited && !state.loras.length && bootstrap.loras.length) {
       const hgkV3 = pickMatch(availableLoras(), ["hgk_anima_v3-000012", "hgk_anima_v3", "hgk_anima_v2", "hgk"]);
       if (hgkV3 && hgkV3.toLowerCase().includes("hgk")) {
         state.loras.push({ enabled: true, name: hgkV3, strength: 0.9, filter: "" });
@@ -462,61 +462,12 @@
       button("+",()=>commit(slot.strength+0.05),"step-key"));
     return row;
   }
-  function renderLibrary() {
-    const q=$("styleQuery").value.trim().toLowerCase();
-    const list=availableLoras().filter(n=>!state.loras.some(x=>x.name===n)&&short(n).toLowerCase().includes(q));
-    $("styleResults").replaceChildren();$("styleLibrary").replaceChildren();
-    $("styleCatalog").classList.toggle("hidden",!!q);
-    const host=$(q?"styleResults":"styleLibrary");
-    if(!list.length)host.append(node("p",q?"没有匹配的可添加画风":"没有更多画风","hint"));
-    for(const name of list){
-      const b=button("",()=>{
-        const added={name,strength:0.8,enabled:true};
-        state.loras.push(added);
-        writeTag(added);
-        $("styleQuery").value="";saveState();renderLoras();
-        $("loraList").lastElementChild?.scrollIntoView({block:"nearest"});
-      },"library-item");
-      b.append(node("span",short(name)),node("b","＋ 添加"));host.append(b);
-    }
-  }
   function renderLoras() {
-    const host=$("loraList"),acc=$("speedWeight"),items=styles();
-    host.replaceChildren();acc.replaceChildren();
-    const allowed=new Set(availableLoras());
-    for(const slot of items) {
-      const card=node("div","","style-slot"),head=node("div","","style-head");
-      const installed=allowed.has(slot.name);
-      const toggle=button("",()=>{
-        slot.enabled=!slot.enabled;
-        if(slot.enabled&&slot.strength===0){slot.strength=1;card.lastElementChild.replaceWith(strengthControl(slot));}
-        writeTag(slot);
-        toggle.setAttribute("aria-checked",String(slot.enabled));
-        card.classList.toggle("off",!slot.enabled);saveState();updateDeck();
-      },"switch");
-      toggle.setAttribute("role","switch");toggle.setAttribute("aria-label",short(slot.name));
-      toggle.setAttribute("aria-checked",String(slot.enabled));
-      toggle.disabled=!installed&&!slot.enabled;
-      const remove=button("×",()=>{
-        const index=state.loras.indexOf(slot);
-        const owner=state,linked=slot.tagLinked;
-        writeTag(slot,true);
-        state.loras.splice(index,1);saveState();renderLoras();
-        showToast("已移除 "+short(slot.name),3200,()=>{
-          if(owner===state&&!state.loras.some(l=>l.name===slot.name)&&availableLoras().includes(slot.name)){
-            if(linked)writeTag(slot);
-            state.loras.splice(index,0,slot);saveState();renderLoras();
-          }
-        });
-      },"remove-key");
-      remove.setAttribute("aria-label","移除 "+short(slot.name));
-      head.append(toggle,node("strong",short(slot.name)+(installed?"":" · 不可用")),remove);
-      card.classList.toggle("off",!slot.enabled);
-      card.append(head,strengthControl(slot));host.append(card);
-    }
-    if(!items.length)host.append(node("p","从下方选择画风，或输入名称搜索。","hint"));
-    if(speed())acc.append(node("small","加速强度 · "+short(speed().name)),strengthControl(speed()));
-    renderLibrary();updateDeck();
+    styleRack.sync();
+    const acc=$("speedWeight"), fast=speed();
+    acc.replaceChildren();
+    if(fast)acc.append(node("small","加速强度 · "+short(fast.name)),strengthControl(fast));
+    updateDeck();
   }
 
   const inboxURL="/api/userdata/studio-mobile-v1.json";
@@ -664,7 +615,6 @@
       $("negPrompt").scrollIntoView({block:"nearest"});
     };
     $("speedPick").onchange=e=>switchProfile(true,state.unet,e.target.value);
-    $("styleQuery").oninput=renderLibrary;
     $("openStyles").onclick=()=>toggleSheet("sheetStyles");
     $("quickSize").onclick=()=>{toggleSheet("sheetParams");$("sheetParams").querySelector(".sheet-body").scrollTop=0;};
     $("quickSteps").onclick=$("quickCfg").onclick=()=>{
@@ -980,6 +930,46 @@
       .trim();
     return { cleaned, found, missing };
   }
+
+  // Replace style tags in one pass, preserving accelerator tags, unknown files and prose.
+  function applyStyleRows(rows) {
+    const field="fixedPrefix", linked=state.fixedEnabled;
+    const kept=new Map();
+    const plain=collectLoraParagraph(state[field],kept);
+    state["fixedSuffix"]=collectLoraParagraph(state["fixedSuffix"],kept);
+    state.posPrompt=collectLoraParagraph(state.posPrompt,kept);
+    const raw=new Map(kept);
+    for(const [name,tag] of kept){
+      const resolved=resolveLoraName(name);
+      if(resolved && !tagSpeed(resolved))kept.delete(name);
+    }
+    const next=rows.map(row=>{
+      const item={...row,tagLinked:linked&&row.enabled,tagField:field};
+      if(row.enabled) {
+        const previous=raw.get(row.name)?.match(/^<lora:([^:>]+)/i)?.[1];
+        kept.set(row.name,tagText(item,previous));
+      }
+      return item;
+    });
+    const paragraph=[...kept.values()].join(", ");
+    state[field]=paragraph?paragraph+(plain?"\n"+plain:""):plain;
+    state.stylesEdited=true;
+    const accelerators=state.loras.filter(r=>tagSpeed(r.name));
+    state.loras=[...accelerators,...next];
+    saveState();
+    redrawTags();
+    renderLoras();
+  }
+
+  const styleRack=window.createStyleRack({
+    mobile:true,
+    read:()=>state.loras.filter(r=>r.name&&!tagSpeed(r.name)),
+    catalog:availableLoras,
+    scope:()=>modelFamily()?"moss":state.mode==="ckpt"?"checkpoint":/anima/i.test(state.unet)?"anima":"other",
+    short:short,
+    openLibrary:()=>toggleSheet("sheetStyles"),
+    apply:applyStyleRows,notify:showToast,
+  });
 
   const kj = window.createStudioTools({
     state:()=>state, caps:()=>bootstrap?.kj, storageId:"QuickGenMossRefWeight",
