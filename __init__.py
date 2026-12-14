@@ -8,8 +8,10 @@ import nodes
 import comfy.samplers
 from server import PromptServer
 
-NODE_CLASS_MAPPINGS = {}
-NODE_DISPLAY_NAME_MAPPINGS = {}
+from .kj_moss import MossRefWeight
+
+NODE_CLASS_MAPPINGS = {"QuickGenMossRefWeight": MossRefWeight}
+NODE_DISPLAY_NAME_MAPPINGS = {"QuickGenMossRefWeight": "MossRef + KJ Weight (mobile)"}
 WEB_DIRECTORY = "./web"
 
 PLUGIN_DIR = Path(__file__).resolve().parent
@@ -264,6 +266,9 @@ async def handle_bootstrap(request: web.Request) -> web.Response:
     }
     cr = _mossref_config(data["unets"], data["clips"], data["vaes"], data["loras"])
     data["mossref"] = cr
+    data["kj"] = {k: k in nodes.NODE_CLASS_MAPPINGS for k in (
+        "MossImagePromptWeight", "MossImagePromptBuilderKJ", "ColorMatchV2"
+    )}
     if cr["legacy"]:
         data["loras"].remove(cr["legacy"])
     # Keep the standalone Turbo checkpoint out of ordinary SFT+accelerator recipes.

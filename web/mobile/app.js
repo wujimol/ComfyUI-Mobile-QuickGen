@@ -425,6 +425,7 @@
     } else select.add(new Option(short(state.mode==="ckpt"?state.ckpt:state.unet),""));
     select.disabled=!moss;
     mossRef.sync();
+    kj.sync();
     updateDeck();
   }
   function updateDeck() {
@@ -1251,10 +1252,18 @@
         sampler_name:state.sampler,scheduler:state.scheduler,denoise:1});
       const images=add("VAEDecode",{samples,vae});
       add("SaveImage",{images,filename_prefix:"MobileQuickGen"});
-      return g;
+      return kj.apply(g);
     }
-    return {init,sync,active,graph,openPanel,busy:()=>busy};
+    return {init,sync,active,graph,openPanel,send,photos:()=>refs.slice(),busy:()=>busy};
   })();
+
+  const kj = window.createStudioTools({
+    state:()=>state, caps:()=>bootstrap?.kj, bridge:"QuickGenMossRefWeight",
+    isMoss:()=>moss && !!kind(state.unet),
+    editor:()=>$("posPrompt"),
+    current:()=>recentImages[currentIndex],
+    refs:mossRef.photos, send:mossRef.send, imageUrl,
+  });
 
   function buildPromptGraph() {
     const seedVal =
@@ -1416,7 +1425,7 @@
       inputs: { filename_prefix: "MobileQuickGen", images: [decodeId, 0] },
     };
 
-    return graph;
+    return kj.apply(graph);
   }
 
   function updateHud(stageLabel, step, maxSteps, percent, indeterminate = false) {
@@ -1547,6 +1556,8 @@
     }
 
     if(mossRef.busy())return showToast("请等参考图上传完成");
+    const issue=kj.problem();
+    if(issue)return showToast(issue);
     const absent=missing(state);
     if (absent.length) {
       showToast("缺少组件，请检查配置 · " + absent.map(short).join("、"), 5000);
@@ -2208,6 +2219,7 @@
       const res = await fetch("/mobile/api/bootstrap");
       bootstrap = await res.json();
       mossRef.init();
+      kj.sync();
       initDefaultsFromBootstrap();
       syncUIFromState();
       loadAutocomplete();
