@@ -83,6 +83,8 @@ def _node_stage_from_queue(node_id: str) -> tuple[str, str]:
                 low = ctype.lower()
                 if any(k in low for k in ("loader", "unet", "clip", "vae", "checkpoint")) and "encode" not in low and "decode" not in low:
                     return "loading", "加载模型中"
+                if "textencodemossimageedit" in low or "mosscharref" in low:
+                    return "encoding", "编码角色参考"
                 if "cliptextencode" in low:
                     return "encoding", "编码提示词"
                 if "sampler" in low:
@@ -216,6 +218,35 @@ async def handle_mobile_asset(request: web.Request) -> web.StreamResponse:
     return web.FileResponse(target, headers={"Cache-Control": "no-cache, no-store, must-revalidate"})
 
 
+def _charref_config(unets, clips, vaes, loras):
+    """Advertise only recipes with their required weights and ComfyUI nodes."""
+    def find(items, *names):
+        for name in names:
+            for item in items:
+                if item.replace("\\", "/").rsplit("/", 1)[-1].lower() == name + ".safetensors":
+                    return item
+        return ""
+
+    turbo = find(unets, "moss_image_sft_turbo_int8_convrot", "moss_image_sft_turbo_bf16")
+    standard = find(unets, "moss_image_sft_bf16", "moss_image_sft_int8_convrot", "moss_image_sft_fp8")
+    clip = find(clips, "qwen3.5_9b_int8_convrot", "qwen3.5_9b_bf16")
+    vae = find(vaes, "flux2-vae", "flux2-vae_small")
+    lora = find(loras, "moss_image_edit_charref_v2")
+    installed = nodes.NODE_CLASS_MAPPINGS.keys()
+    required = {"MossCharRefLayout", "TextEncodeMOSSImageEdit", "ResizeAndPadImage",
+                "LoraLoaderModelOnly", "EmptyFlux2LatentImage"}
+    modes = []
+    if lora and clip and vae and required <= installed:
+        if turbo:
+            modes.append("turbo")
+        if standard and "SkipLayerGuidanceDiTSimple" in installed:
+            modes.append("plain")
+        if standard and {"MossCharRefGuider", "BasicScheduler", "KSamplerSelect",
+                         "RandomNoise", "SamplerCustomAdvanced"} <= installed:
+            modes.append("guided")
+    return dict(standard=standard, turbo=turbo, clip=clip, vae=vae, lora=lora, modes=modes)
+
+
 async def handle_bootstrap(request: web.Request) -> web.Response:
     data = {
         "unets": _merged_lists("diffusion_models", "unet"),
@@ -230,6 +261,13 @@ async def handle_bootstrap(request: web.Request) -> web.Response:
         "has_lora_model_only": "LoraLoaderModelOnly" in nodes.NODE_CLASS_MAPPINGS,
         "has_autocomplete": _has_route("/pysssss/autocomplete"),
     }
+    cr = _charref_config(data["unets"], data["clips"], data["vaes"], data["loras"])
+    data["charref"] = cr
+    if cr["lora"]:
+        data["loras"].remove(cr["lora"])
+    # Keep the standalone Turbo checkpoint out of ordinary SFT+accelerator recipes.
+    if cr["turbo"] and cr["standard"]:
+        data["unets"].remove(cr["turbo"])
     return web.json_response(data, headers={"Cache-Control": "no-store"})
 
 

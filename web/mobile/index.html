@@ -8,6 +8,7 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <title>画室 3.0 · QuickGen</title>
   <link rel="stylesheet" href="/mobile/assets/style.css?v=3.2.0" />
+  <link rel="stylesheet" href="/mobile/assets/charref.css?v=3.3.0" />
 </head>
 <body>
   <svg width="0" height="0" aria-hidden="true" style="position:absolute">
@@ -34,6 +35,7 @@
         <span id="statusText">连接中...</span>
       </div>
       <div class="topbar-actions">
+        <button type="button" id="crOpen" class="icon-btn hidden" title="角色参考" aria-label="角色参考" aria-haspopup="dialog" aria-controls="crPanel" aria-pressed="false"><svg id="crIcon" width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8V5a2 2 0 0 1 2-2h3m8 0h3a2 2 0 0 1 2 2v3m0 8v3a2 2 0 0 1-2 2h-3m-8 0H5a2 2 0 0 1-2-2v-3"/><circle cx="12" cy="9" r="3.1"/><path d="M6.5 18c.8-5.2 10.2-5.2 11 0"/></svg><img alt="" id="crMini" hidden>参考</button>
         <button class="icon-btn" id="btnRefresh" aria-label="刷新相册"><svg class="ico" aria-hidden="true"><use href="#i-refresh"/></svg></button>
         <button class="icon-btn" id="btnSaveImg" aria-label="保存当前原图"><svg class="ico" aria-hidden="true"><use href="#i-save"/></svg></button>
         <button class="icon-btn" id="btnGallery" aria-label="历史相册"><svg class="ico" aria-hidden="true"><use href="#i-history"/></svg></button>
@@ -393,6 +395,25 @@
     <div class="toast hidden" id="toast" role="status"></div>
   </div>
 
-  <script src="/mobile/assets/app.js?v=3.2.0"></script>
+  <dialog id="crPanel" aria-labelledby="crTitle">
+    <div class="cr-head"><strong id="crTitle">角色参考</strong><span>SFT · v2</span><button id="crClose" type="button" aria-label="关闭面板">×</button></div>
+    <input id="crFile" type="file" accept="image/png,image/jpeg,image/webp" hidden>
+    <button id="crDrop" type="button" aria-label="选择或替换参考图">
+      <img id="crPreview" alt="角色参考预览" hidden>
+      <span id="crEmpty"><b>＋ 选择参考图</b>单人、浅色背景、自然站姿效果更好</span>
+      <span id="crReplace" hidden>替换图片</span>
+    </button>
+    <div class="cr-actions"><button id="crCurrent">用当前图</button><button id="crRemove">移除</button><label><input type="checkbox" id="crEnabled" role="switch">启用参考</label></div>
+    <div class="cr-modes" role="group" aria-label="参考模式">
+      <button data-cr="turbo">极速<small>8 步</small></button>
+      <button data-cr="plain">标准<small>50 步</small></button>
+      <button data-cr="guided">加强还原<small>50 步</small></button>
+    </div>
+    <label class="cr-strength">参考强度 <input type="range" min="0.1" max="1.5" step="0.05" value="1" id="crStrength"><output for="crStrength" id="crValue">1.00</output></label>
+    <p id="crHint"></p>
+    <div id="crStatus" role="status"></div>
+    <button type="button" id="crDone">完成</button>
+  </dialog>
+  <script src="/mobile/assets/app.js?v=3.3.0"></script>
 </body>
 </html>

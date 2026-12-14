@@ -30,3 +30,13 @@ git clone https://github.com/wujimol/ComfyUI-Mobile-QuickGen.git
 ### 方法二：通过 ComfyUI-Manager 安装
 打开 `ComfyUI-Manager` → `Install via Git URL` → 粘贴：
 `https://github.com/wujimol/ComfyUI-Mobile-QuickGen`
+
+## MOSS SFT 角色参考
+
+安装 [CharRef v2](https://huggingface.co/pleiades7/moss-image-edit-charref-v2) 的
+`custom_nodes/moss_image_charref` 及 `models/loras/moss_image_edit_charref_v2.safetensors`，
+需要带 `TextEncodeMOSSImageEdit` 的 ComfyUI。重启后选择 SFT，点击顶栏的「参考」，上传单人图或选用当前图。参考图片保存在 ComfyUI 的 `input/studio-charref` 目录。移除只解除当前选择，刷新页面后需重新选择。
+
+- 极速使用 SFT Turbo，8 步，CFG 1。标准与加强使用普通 SFT，50 步，CFG 3。加强使用 2.5 参考引导。
+- 画风、画幅、批量和种子沿用画室设置。参考模式临时跳过外置加速 LoRA，负面词留空，关闭后恢复。
+- 推荐作者提供的 `moss_image_sft_turbo_int8_convrot.safetensors`、`qwen3.5_9b_int8_convrot.safetensors` 和 `flux2-vae.safetensors`。可用模式取决于实际安装的底模和节点。
