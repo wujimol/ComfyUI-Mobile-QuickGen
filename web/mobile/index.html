@@ -419,8 +419,14 @@
       <label>参考偏向<input type="range" min="0" max="1.5" step="0.05" value="0.25" id="crBias"><output for="crBias" id="crBiasValue">0.25</output></label>
       <div class="cr-note"><span>偏向越高，越贴近参考图</span><button id="crReset" type="button">恢复推荐值</button></div>
     </div>
-    <div class="cr-footer"><div><b>SFT · 35 步 · CFG 3.5</b><small>保留画风 LoRA，暂停外挂加速</small></div><button type="button" id="crDone">完成</button></div>
+    <div class="cr-footer">
+      <div class="cr-details">
+        <select id="crSpeed" aria-label="SFT 加速方案，和主界面同步" aria-describedby="crSampling"></select>
+        <small id="crSampling" aria-live="polite"></small>
+      </div>
+      <button type="button" id="crDone">完成</button>
+    </div>
   </dialog>
-  <script src="/mobile/assets/app.js?v=3.5.0"></script>
+  <script src="/mobile/assets/app.js?v=3.5.1"></script>
 </body>
 </html>

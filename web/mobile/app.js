@@ -428,15 +428,14 @@
     updateDeck();
   }
   function updateDeck() {
-    const sample=mossRef.profile()||state;
-    $("quickSteps").textContent=sample.steps+" 步";
-    $("quickCfg").textContent="CFG "+Number(sample.cfg).toFixed(1);
+    $("quickSteps").textContent=state.steps+" 步";
+    $("quickCfg").textContent="CFG "+Number(state.cfg).toFixed(1);
     $("quickPixels").textContent=state.width+"×"+state.height;
     const model=moss?labels[kind(state.unet)]:short(state.mode==="ckpt"?state.ckpt:state.unet);
     $("compactModel").textContent=model||"底模";
-    $("compactSpeed").textContent=sample.name||(moss?speedName(speed()?.name):"");
-    $("compactSteps").textContent=sample.steps+" 步";
-    $("toggleDeck").setAttribute("aria-label","切换模型与加速，当前 "+model+" "+$("compactSpeed").textContent+" "+sample.steps+" 步");
+    $("compactSpeed").textContent=moss?speedName(speed()?.name):"";
+    $("compactSteps").textContent=state.steps+" 步";
+    $("toggleDeck").setAttribute("aria-label","切换模型与加速，当前 "+model+" "+$("compactSpeed").textContent+" "+state.steps+" 步");
     const enabled=styles().filter(x=>x.enabled);
     $("openStyles").title=enabled.map(x=>short(x.name)).join("、")||"画风 LoRA";
     $("loraBadge").textContent=String(enabled.length);
@@ -516,8 +515,7 @@
       card.append(head,strengthControl(slot));host.append(card);
     }
     if(!items.length)host.append(node("p","从下方选择画风，或输入名称搜索。","hint"));
-    if(mossRef.active())acc.append(node("small","角色参考已启用 · 外挂加速已暂停"));
-    else if(speed())acc.append(node("small","加速强度 · "+short(speed().name)),strengthControl(speed()));
+    if(speed())acc.append(node("small","加速强度 · "+short(speed().name)),strengthControl(speed()));
     renderLibrary();updateDeck();
   }
 
@@ -670,7 +668,6 @@
     $("openStyles").onclick=()=>toggleSheet("sheetStyles");
     $("quickSize").onclick=()=>{toggleSheet("sheetParams");$("sheetParams").querySelector(".sheet-body").scrollTop=0;};
     $("quickSteps").onclick=$("quickCfg").onclick=()=>{
-      if(mossRef.active())return mossRef.openPanel();
       toggleSheet("sheetParams");$("samplingBlock").scrollIntoView({block:"nearest"});
     };
     $("btnMix").onclick=()=>{toggleSheet("sheetMix");renderMixes();pullMix();};
@@ -999,9 +996,23 @@
       character_style:["角色与画风","for the character, outfit and drawing style, ignoring pose and background"]
     };
     const active=()=>!!(enabled && refs.length && caps?.ready && isSft());
-    function profile(){
-      if(!active())return null;
-      return {unet:caps.standard,steps:35,cfg:3.5,sampler:"euler",scheduler:"sgm_uniform",name:"参考 ×"+refs.length};
+    // The reference panel and main speed picker share one per-model recipe.
+    function renderSpeed(){
+      if(!isSft()||!bootstrap)return;
+      const pick=$("crSpeed"),selected=speed()?.name||"";
+      const options=speeds(state.unet);
+      pick.replaceChildren();
+      for(const name of ["",...options]){
+        const saved=state.recipes?.[state.unet]?.[name||"standard"];
+        const steps=name===selected?state.steps:saved?.steps??(four(name)?4:name?8:25);
+        const option=new Option(speedName(name)+" · "+steps+" 步",name);
+        option.title=name||"不使用加速 LoRA";
+        pick.add(option);
+      }
+      pick.value=selected;
+      pick.disabled=busy||!options.length;
+      pick.title=selected||"不使用加速 LoRA";
+      $("crSampling").textContent="SFT · CFG "+Number(state.cfg).toFixed(1)+" · "+state.sampler+" / "+state.scheduler;
     }
     function notice(text,error=false){
       $("crStatus").classList.toggle("error",error);
@@ -1029,6 +1040,7 @@
       $("crIcon").hidden=on;
       if(!on)$("crMini").removeAttribute("src");
       else if($("crMini").getAttribute("src")!==refs[0].url)$("crMini").src=refs[0].url;
+      renderSpeed();
       $("crEnabled").checked=on;
       $("crEnabled").disabled=busy||!refs.length;
       $("crCurrent").disabled=busy||!current()||!caps?.ready;
@@ -1157,6 +1169,10 @@
     }
     function init(){
       caps=bootstrap.mossref;
+      $("crSpeed").onchange=e=>{
+        switchProfile(true,state.unet,e.target.value);
+        renderSpeed();
+      };
       open.onclick=openPanel;
       $("crClose").onclick=$("crDone").onclick=()=>panel.close();
       panel.onclick=e=>{if(e.target===panel && !busy){
@@ -1195,32 +1211,16 @@
       if(!caps){open.classList.add("hidden");return;}
       if(!isSft())enabled=false;
       paint();
-      const p=profile();
-      for(const id of ["stepsInput","stepsRange","cfgInput","cfgRange","samplerSelect","schedulerSelect","stepsMinus","stepsPlus","cfgMinus","cfgPlus"]){
-        if($(id))$(id).disabled=!!p;
-      }
-      if(p){
-        $("stepsRange").value=p.steps;
-        $("cfgRange").value=p.cfg;
-        $("samplerSelect").value=p.sampler;
-        $("schedulerSelect").value=p.scheduler;
-      }
-      if(p){
-        $("stepsVal").textContent=p.steps;
-        $("cfgVal").textContent=p.cfg.toFixed(1);
-        $("speedPick").replaceChildren(new Option(p.name,""));
-        $("speedPick").disabled=true;
-      }
     }
     function graph(prompt,seed,layers,batch){
-      const p=profile(),g={};
+      const g={};
       let next=0;
       function add(class_type,inputs){
         const id=String(++next);
         g[id]={class_type,inputs};
         return [id,0];
       }
-      let model=add("UNETLoader",{unet_name:p.unet,weight_dtype:"default"});
+      let model=add("UNETLoader",{unet_name:state.unet,weight_dtype:"default"});
       const clip=add("CLIPLoader",{clip_name:caps.clip,type:"moss_image",device:"default"});
       const vae=add("VAELoader",{vae_name:caps.vae});
       const guide=auto?"":refs.map((r,i)=>"Use Picture "+(i+1)+" "+roles[r.role][1]+".").join(" ");
@@ -1239,19 +1239,21 @@
       if(guide)g[positive[0]]._meta={studioGuide:guide};
       const negative=add("CLIPTextEncode",{clip,text:state.negPrompt||""});
       model=add("MossRefApply",{...inputs,positive});
-      // Apply style only on the output model, after the reference has been read.
+      // Apply the selected SFT accelerator and style stack to denoising only.
+      const selected=speed()?.name;
       for(const layer of layers){
-        if(accelerator(layer.name)||layer.name===caps.legacy)continue;
+        const family=accelerator(layer.name);
+        if(layer.name===caps.legacy || (family && (family!=="sft" || layer.name!==selected)))continue;
         model=add("LoraLoaderModelOnly",{model,lora_name:layer.name,strength_model:layer.strength});
       }
       const latent=add("EmptyFlux2LatentImage",{width:+state.width||832,height:+state.height||1216,batch_size:batch});
-      const samples=add("KSampler",{model,positive,negative,latent_image:latent,seed,steps:p.steps,cfg:p.cfg,
-        sampler_name:p.sampler,scheduler:p.scheduler,denoise:1});
+      const samples=add("KSampler",{model,positive,negative,latent_image:latent,seed,steps:Number(state.steps),cfg:Number(state.cfg),
+        sampler_name:state.sampler,scheduler:state.scheduler,denoise:1});
       const images=add("VAEDecode",{samples,vae});
       add("SaveImage",{images,filename_prefix:"MobileQuickGen"});
       return g;
     }
-    return {init,sync,profile,active,graph,openPanel,upload,isSft,busy:()=>busy};
+    return {init,sync,active,graph,openPanel,busy:()=>busy};
   })();
 
   function buildPromptGraph() {
@@ -1545,7 +1547,7 @@
     }
 
     if(mossRef.busy())return showToast("请等参考图上传完成");
-    const absent=missing(mossRef.active()?{...state,loras:styles()}:state);
+    const absent=missing(state);
     if (absent.length) {
       showToast("缺少组件，请检查配置 · " + absent.map(short).join("、"), 5000);
       return;
