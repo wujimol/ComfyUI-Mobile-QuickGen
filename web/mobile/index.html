@@ -8,8 +8,7 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <title>画室 3.0 · QuickGen</title>
   <link rel="stylesheet" href="/mobile/assets/style.css?v=3.2.0" />
-  <link rel="stylesheet" href="/mobile/assets/charref.css?v=3.5.0" />
-  <link rel="stylesheet" href="/mobile/assets/kj.css?v=3.6.0" />
+  <link rel="stylesheet" href="/mobile/assets/kj.css?v=3.7.0" />
 </head>
 <body>
   <svg width="0" height="0" aria-hidden="true" style="position:absolute">
@@ -36,7 +35,6 @@
         <span id="statusText">连接中...</span>
       </div>
       <div class="topbar-actions">
-        <button type="button" id="crOpen" class="icon-btn hidden" title="角色参考" aria-label="角色参考" aria-haspopup="dialog" aria-controls="crPanel" aria-pressed="false"><svg id="crIcon" width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8V5a2 2 0 0 1 2-2h3m8 0h3a2 2 0 0 1 2 2v3m0 8v3a2 2 0 0 1-2 2h-3m-8 0H5a2 2 0 0 1-2-2v-3"/><circle cx="12" cy="9" r="3.1"/><path d="M6.5 18c.8-5.2 10.2-5.2 11 0"/></svg><img alt="" id="crMini" hidden>参考</button>
         <button class="icon-btn" id="btnRefresh" aria-label="刷新相册"><svg class="ico" aria-hidden="true"><use href="#i-refresh"/></svg></button>
         <button class="icon-btn" id="btnSaveImg" aria-label="保存当前原图"><svg class="ico" aria-hidden="true"><use href="#i-save"/></svg></button>
         <button class="icon-btn" id="btnGallery" aria-label="历史相册"><svg class="ico" aria-hidden="true"><use href="#i-history"/></svg></button>
@@ -171,6 +169,13 @@
             </div>
           </div>
           <textarea id="posPrompt" rows="5" placeholder="描述这次想画的画面…"></textarea>
+          <div id="quickWeights" role="group" aria-label="选中标签权重" hidden>
+            <button type="button" data-delta="-0.1" aria-label="减权 0.1">−</button>
+            <output id="quickWeightValue" aria-label="当前权重"></output>
+            <button type="button" data-delta="0.1" aria-label="加权 0.1">＋</button>
+            <button type="button" data-set="-1" aria-label="设为负一">设 −1</button>
+            <button type="button" data-set="1">还原</button>
+          </div>
           <div class="ac-bar hidden" id="acBar"></div>
           <div class="paste-row">
             <div class="paste-mode" role="group" aria-label="粘贴方式">
@@ -408,7 +413,7 @@
         <label class="kjHead">MOSS 词权重<input type="checkbox" id="kjWeight"></label>
         <p>自动识别正面提示词、固定词和区域描述里的权重。1 保持原样，低于 1 减弱，负数用于抑制。</p>
         <div class="kjRow"><input type="text" id="kjPhrase" placeholder="选中正文中的词，或在这里输入" aria-label="加权词语"><button id="kjInsert">加入正文</button></div>
-        <label>词语权重 <output id="kjSample"></output><input type="range" id="kjAmount" min="-1" max="2" step=".05" value="1.3"></label>
+        <label>词语权重 <output id="kjSample"></output><input type="range" id="kjAmount" min="-1" max="3" step=".05" value="1.3"></label>
         <div class="kjRow kjChips"><button data-w="-1">抑制</button><button data-w="0.7">减弱</button><button data-w="1">原样</button><button data-w="1.3">强调</button></div>
         <label>整体力度 <output id="kjGainValue"></output><input type="range" id="kjGain" min="0" max="2" step=".05"></label>
         <p>例如「(窗边逆光:1.3)」。整体力度只影响带权重的词，建议从 1.00 开始。负面提示词保持原样。</p>
@@ -434,49 +439,16 @@
       </section>
       <section id="kj-color" hidden>
         <label class="kjHead">参考图调色<input type="checkbox" id="kjColor"></label>
-        <p>只在保存前匹配色调。可以和角色参考使用不同的图，整批图片共用同一张色卡。</p>
+        <p>上传一张参考图或选择当前作品，在保存前为整批图片匹配色调。</p>
         <div id="kjPreview"><img alt="调色参考" id="kjPhoto" hidden><span id="kjEmpty">选择一张喜欢的色调参考图</span></div>
         <input type="file" id="kjFile" accept="image/png,image/jpeg,image/webp" hidden>
         <div class="kjRow"><button id="kjPick">上传图片</button><button id="kjCurrent">用当前图</button><button id="kjClear">清除</button></div>
-        <div id="kjRefs"></div>
         <label>匹配方式<select id="kjMethod"><option value="mkl">MKL · 整体色调</option><option value="reinhard">Reinhard · 明暗与色彩</option><option value="hm">直方图匹配</option><option value="mvgd">MVGD · 颜色分布</option><option value="hm-mvgd-hm">复合匹配 · MVGD</option><option value="hm-mkl-hm">复合匹配 · MKL</option></select></label>
         <label>调色强度 <output id="kjMixValue"></output><input id="kjMix" type="range" min="0" max="1" step=".01"></label>
       </section>
     </div>
   </dialog>
-  <dialog id="crPanel" aria-labelledby="crTitle">
-    <div class="cr-head"><div><strong id="crTitle">角色与画风</strong><span>MossRef v2</span></div>
-      <button id="crClose" type="button" aria-label="关闭面板">×</button>
-    </div>
-    <div class="cr-tools">
-      <div class="cr-modes" role="group" aria-label="参考模式">
-        <button id="crManual" aria-pressed="true">逐图指定</button>
-        <button id="crAuto" aria-pressed="false">自动识别</button>
-      </div>
-      <label class="cr-switch"><input type="checkbox" id="crEnabled" role="switch">启用参考</label>
-    </div>
-    <input id="crFile" type="file" accept="image/png,image/jpeg,image/webp" multiple hidden>
-    <div id="crList" aria-label="参考图列表"></div>
-    <div id="crActions">
-      <button id="crDrop" type="button"><span>＋ 添加图片</span><small id="crCount">0 / 3</small></button>
-      <button id="crCurrent" type="button">用当前图</button>
-    </div>
-    <div id="crStatus" role="status" aria-live="polite"></div>
-    <p id="crHint"></p>
-    <div class="cr-controls">
-      <label>参考强度<input type="range" min="0" max="1.5" step="0.05" value="0.85" id="crStrength"><output for="crStrength" id="crValue">0.85</output></label>
-      <label>参考偏向<input type="range" min="0" max="1.5" step="0.05" value="0.25" id="crBias"><output for="crBias" id="crBiasValue">0.25</output></label>
-      <div class="cr-note"><span>偏向越高，越贴近参考图</span><button id="crReset" type="button">恢复推荐值</button></div>
-    </div>
-    <div class="cr-footer">
-      <div class="cr-details">
-        <select id="crSpeed" aria-label="SFT 加速方案，和主界面同步" aria-describedby="crSampling"></select>
-        <small id="crSampling" aria-live="polite"></small>
-      </div>
-      <button type="button" id="crDone">完成</button>
-    </div>
-  </dialog>
-  <script src="/mobile/assets/kj.js?v=3.6.0"></script>
-  <script src="/mobile/assets/app.js?v=3.6.0"></script>
+  <script src="/mobile/assets/kj.js?v=3.7.0"></script>
+  <script src="/mobile/assets/app.js?v=3.7.0"></script>
 </body>
 </html>

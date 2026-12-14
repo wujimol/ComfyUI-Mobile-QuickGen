@@ -1,7 +1,7 @@
 // Shared by the standalone desktop and mobile pages. Do not register on Comfy's canvas.
 (() => {
   if (!document.getElementById("kjPanel")) return;
-  window.createStudioTools = ({state, caps, isMoss, bridge, editor, current, refs, send, imageUrl}) => {
+  window.createStudioTools = ({state, caps, isMoss, storageId, editor, current, imageUrl}) => {
     const $ = id => document.getElementById(id);
     const panel = $("kjPanel"), open = $("kjOpen"), board = $("kjBoard");
     const names = {weight:"MossImagePromptWeight",layout:"MossImagePromptBuilderKJ",color:"ColorMatchV2"};
@@ -12,7 +12,7 @@
     const hasWeight = s => /\(([^():]+):(-?\d*\.?\d+)\)/.test(s);
     const size = () => [+state().width || 832,+state().height || 1216];
     const clamp = (v, lo=0, hi=1) => Math.max(lo,Math.min(hi,v));
-    const key = "kjTools.1." + bridge;
+    const key = "kjTools.1." + storageId;
     let saved = {};
     try { saved = JSON.parse(localStorage.getItem(key)) || {}; } catch {}
     const boxes = Array.isArray(saved.boxes) ? saved.boxes : [];
@@ -64,8 +64,9 @@
     }
     open.onclick = () => {
       const ed = editor();
-      selection = ed && {ed, start:ed.selectionStart, end:ed.selectionEnd};
-      const part = ed?.value.slice(ed.selectionStart,ed.selectionEnd).trim() || "";
+      const range=ed && weightTarget(ed);
+      selection = ed && {ed, start:range?.start ?? ed.selectionStart, end:range?.end ?? ed.selectionEnd};
+      const part = range?.raw || "";
       const term = part.match(/^\(([^():]+):(-?\d*\.?\d+)\)$/);
       $("kjPhrase").value = term ? term[1] : part;
       $("kjAmount").value = term ? term[2] : 1.3;
@@ -201,17 +202,28 @@
       $("kjPick").disabled=busy || !available("color");
       $("kjCurrent").disabled=$("kjPick").disabled || !current();
       $("kjClear").disabled=busy || !photo;
-      $("kjRefs").replaceChildren();
-      refs().forEach((ref,i)=>{
-        const choose=button("参考 "+(i+1),()=>usePhoto(ref));
-        const img=document.createElement("img");img.src=ref.url;img.alt="";choose.prepend(img);
-        choose.disabled=$("kjPick").disabled;$("kjRefs").append(choose);
-      });
     }
     function usePhoto(ref) {
       photo=ref;switches.color.checked=!!ref;
       renderPhoto();save();
       if(tab==="color")message();
+    }
+    async function send(file){
+      const ext={"image/jpeg":"jpg","image/png":"png","image/webp":"webp"}[file?.type];
+      if(!ext)throw Error("请选择 PNG、JPG 或 WebP 图片");
+      if(file.size>32*1024*1024)throw Error("单张图片请控制在 32 MB 以内");
+      if(window.createImageBitmap){
+        const bitmap=await createImageBitmap(file);bitmap.close();
+      }
+      const fd=new FormData();
+      fd.append("image",file,"color-"+(crypto.randomUUID?.()||Date.now())+"."+ext);
+      fd.append("type","input");fd.append("subfolder","studio-color");
+      const res=await fetch("/upload/image",{method:"POST",body:fd,signal:AbortSignal.timeout(90000)});
+      if(!res.ok)throw Error("图片上传失败，请重试");
+      const data=await res.json();
+      if(!data.name||data.type!=="input")throw Error("未收到参考图文件名");
+      return {path:[data.subfolder,data.name].filter(Boolean).join("/"),
+        url:imageUrl({filename:data.name,subfolder:data.subfolder,type:"input"})};
     }
     async function upload(file) {
       if(busy || !available("color"))return;
@@ -253,9 +265,7 @@
         const id=String(++next);graph[id]={class_type,inputs};return [id,0];
       }
       const id=sampler.positive[0], node=graph[id], original=node.inputs;
-      const ref=find("MossRefApply");
-      const field=ref?"prompt":"text";
-      let text=original[field];
+      let text=original.text;
       const layout=active("layout");
       const weight=active("weight") && (hasWeight(text) || (layout && boxes.some(b=>hasWeight(b.desc))));
       if(layout) {
@@ -263,20 +273,13 @@
         text=add("MossImagePromptBuilderKJ",{width,height,prompt:text,meta:"",canvas:"single",
           elements_data:JSON.stringify(boxes),style_palette_data:"[]",bg_brightness:25,
           import_mode:"when empty",output_format:"compact"});
-        original[field]=text;
+        original.text=text;
       }
       if(weight) {
         const inputs={clip:original.clip,text,strength:+$("kjGain").value};
-        if(ref) {
-          // The bridge must precede MossRefApply. Feeding it the final sampler model creates a cycle.
-          inputs.model=ref.inputs.model;
-          inputs.image_strength=original.image_strength;
-          for(const [k,v] of Object.entries(original))if(k.startsWith("images."))inputs[k.slice(7)]=v;
-          ref.inputs.model=[id,0];ref.inputs.positive=[id,1];
-        } else {
-          inputs.model=sampler.model;sampler.model=[id,0];
-        }
-        node.class_type=ref?bridge:names.weight;
+        inputs.model=sampler.model;
+        sampler.model=[id,0];
+        node.class_type=names.weight;
         node.inputs=inputs;
         sampler.positive=[id,1];
       }
@@ -287,6 +290,28 @@
       }
       return graph;
     }
-    return {apply,problem,sync};
+    // A selection inside an existing weighted phrase edits the original wrapper.
+    function weightTarget(ed, start=ed.selectionStart, end=ed.selectionEnd) {
+      const value=ed.value;
+      while(start<end && /\s/.test(value[start]))start++;
+      while(start<end && /\s/.test(value[end-1]))end--;
+      if(start===end)return null;
+      for(const m of value.matchAll(/\(([^():\n]+):([+-]?\d*\.?\d+)\)/g)) {
+        if(m.index>start)break;
+        if(start>=m.index && end<=m.index+m[0].length) {
+          start=m.index;end=start+m[0].length;break;
+        }
+      }
+      const raw=value.slice(start,end);
+      const weighted=raw.match(/^\((.+):([+-]?\d*\.?\d+)\)$/);
+      return {start,end,raw,phrase:weighted?weighted[1]:raw,weight:weighted?Number(weighted[2]):1};
+    }
+    function weightText(target,delta,exact) {
+      const value=clamp(Math.round((exact ?? (target.weight+delta))*100)/100,-1,3);
+      if(value===1)return target.phrase;
+      const amount=Number.isInteger(value*10)?value.toFixed(1):String(value);
+      return "("+target.phrase+":"+amount+")";
+    }
+    return {apply,problem,sync,weightTarget,weightText};
   };
 })();
