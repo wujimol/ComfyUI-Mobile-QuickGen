@@ -424,11 +424,11 @@
       select.value=speed()?.name||"";
     } else select.add(new Option(short(state.mode==="ckpt"?state.ckpt:state.unet),""));
     select.disabled=!moss;
-    charRef.sync();
+    mossRef.sync();
     updateDeck();
   }
   function updateDeck() {
-    const sample=charRef.profile()||state;
+    const sample=mossRef.profile()||state;
     $("quickSteps").textContent=sample.steps+" 步";
     $("quickCfg").textContent="CFG "+Number(sample.cfg).toFixed(1);
     $("quickPixels").textContent=state.width+"×"+state.height;
@@ -516,7 +516,7 @@
       card.append(head,strengthControl(slot));host.append(card);
     }
     if(!items.length)host.append(node("p","从下方选择画风，或输入名称搜索。","hint"));
-    if(charRef.active())acc.append(node("small","角色参考已启用 · 外挂加速已暂停"));
+    if(mossRef.active())acc.append(node("small","角色参考已启用 · 外挂加速已暂停"));
     else if(speed())acc.append(node("small","加速强度 · "+short(speed().name)),strengthControl(speed()));
     renderLibrary();updateDeck();
   }
@@ -670,7 +670,7 @@
     $("openStyles").onclick=()=>toggleSheet("sheetStyles");
     $("quickSize").onclick=()=>{toggleSheet("sheetParams");$("sheetParams").querySelector(".sheet-body").scrollTop=0;};
     $("quickSteps").onclick=$("quickCfg").onclick=()=>{
-      if(charRef.active())return charRef.openPanel();
+      if(mossRef.active())return mossRef.openPanel();
       toggleSheet("sheetParams");$("samplingBlock").scrollIntoView({block:"nearest"});
     };
     $("btnMix").onclick=()=>{toggleSheet("sheetMix");renderMixes();pullMix();};
@@ -984,95 +984,179 @@
     return { cleaned, found, missing };
   }
 
-  // Keep the portrait and sampling override separate from saved recipes and LoRA tags.
-  const charRef = (() => {
-    let image=null, enabled=false, busy=false, mode="", strength=1, caps=null;
+  // References only live in this tab. Queued jobs get their own image paths and roles.
+  const mossRef = (() => {
+    const refs=[];
+    let enabled=false, busy=false, auto=false, replacing=-1, customBias=false, caps;
     const panel=$("crPanel"), open=$("crOpen");
     const isSft=()=>moss && kind(state.unet)==="sft";
     const current=()=>recentImages[currentIndex];
-    const names={turbo:"极速",plain:"标准",guided:"加强"};
-    const active=()=>!!(enabled && image && caps?.modes.includes(mode) && isSft());
+    const roles={
+      identity:["仅身份 · 脸和发型","only for the character's identity, face, hair and eyes, ignoring clothing, pose, background and drawing style"],
+      character:["角色 · 含服装","for the character and outfit, ignoring the drawing style and background"],
+      style:["仅画风 · 线条和上色","only for linework, shading and drawing style, ignoring identity, clothes and composition"],
+      outfit:["仅服装","only for the outfit, ignoring the character's face, hair, drawing style and background"],
+      character_style:["角色与画风","for the character, outfit and drawing style, ignoring pose and background"]
+    };
+    const active=()=>!!(enabled && refs.length && caps?.ready && isSft());
     function profile(){
       if(!active())return null;
-      const fast=mode==="turbo";
-      return {unet:fast?caps.turbo:caps.standard,steps:fast?8:50,cfg:fast?1:3,
-        sampler:"euler",scheduler:fast?"simple":"sgm_uniform",name:"参考 · "+names[mode]};
+      return {unet:caps.standard,steps:35,cfg:3.5,sampler:"euler",scheduler:"sgm_uniform",name:"参考 ×"+refs.length};
     }
     function notice(text,error=false){
       $("crStatus").classList.toggle("error",error);
       $("crStatus").textContent=text;
     }
+    function recommend(){
+      $("crStrength").value=0.85;
+      customBias=false;
+      updateBias();
+    }
+    function updateBias(){
+      const role=refs[0]?.role;
+      if(!customBias)$("crBias").value=refs.length>1?0.45:auto?0.35:
+        role==="style"||role==="outfit"?0.15:role==="character_style"?0.45:0.25;
+      $("crValue").textContent=Number($("crStrength").value).toFixed(2);
+      $("crBiasValue").textContent=Number($("crBias").value).toFixed(2);
+    }
     function paint(){
       const on=active();
       open.classList.toggle("hidden",!isSft());
       open.setAttribute("aria-pressed",String(on));
-      open.title=on?"角色参考 · "+names[mode]+" · "+strength.toFixed(2):"角色参考";
+      open.title=on?"MossRef · "+refs.length+" 张 · "+(auto?"自动":refs.map(r=>roles[r.role][0].split(" · ")[0]).join("、")):"角色与画风参考";
+      open.setAttribute("aria-label",open.title);
       $("crMini").hidden=!on;
       $("crIcon").hidden=on;
+      if(!on)$("crMini").removeAttribute("src");
+      else if($("crMini").getAttribute("src")!==refs[0].url)$("crMini").src=refs[0].url;
       $("crEnabled").checked=on;
-      $("crEnabled").disabled=busy||!image;
-      $("crCurrent").disabled=busy||!current()||!mode;
-      $("crRemove").disabled=busy||!image;
-      $("crDrop").disabled=busy||!mode;
-      $("crDone").disabled=busy;
-      $("crPreview").hidden=$("crReplace").hidden=!image;
-      $("crEmpty").hidden=!!image;
-      for(const id of ["crMini","crPreview"]){
-        if(!image)$(id).removeAttribute("src");
-        else if($(id).getAttribute("src")!==image.url)$(id).src=image.url;
-      }
-      for(const b of panel.querySelectorAll("[data-cr]")){
-        b.disabled=!caps?.modes.includes(b.dataset.cr);
-        b.setAttribute("aria-pressed",String(mode===b.dataset.cr));
-      }
-      $("crValue").textContent=strength.toFixed(2);
-      $("crHint").textContent=mode?({turbo:"SFT Turbo · 8 步 · CFG 1。",plain:"SFT · 50 步 · CFG 3。",guided:"SFT · 引导 2.5，更贴近参考，动作自由度略低。"}[mode]+
-        "保留画风、画幅和种子设置，暂时停用外挂加速和负面词。关闭参考后恢复。"):"请安装 SFT CharRef v2 权重、配套节点及对应底模，然后重启 ComfyUI。";
+      $("crEnabled").disabled=busy||!refs.length;
+      $("crCurrent").disabled=busy||!current()||!caps?.ready;
+      $("crDrop").disabled=busy||!caps?.ready;
+      $("crActions").hidden=refs.length>=3;
+      $("crCount").textContent=refs.length+" / 3";
+      $("crClose").disabled=$("crDone").disabled=busy;
+      $("crManual").disabled=$("crAuto").disabled=busy;
+      $("crManual").setAttribute("aria-pressed",String(!auto));
+      $("crAuto").setAttribute("aria-pressed",String(auto));
+      $("crHint").textContent=!caps?.ready?"缺少 "+(caps?.missing?.join("、")||"MossRef v2")+"，请安装后重启 ComfyUI。":
+        auto?"按提示词决定用途。可用 Picture 1、Picture 2、Picture 3 指定各图要保留的内容。":
+        !refs.length?"最多 3 张，可多选。首图默认仅身份，第二张默认仅画风。":
+        "按图号自动添加参考指令。最多两种用途，同类图片会排在一起。仅身份时建议用画风 LoRA 或提示词指定画风。";
+      updateBias();
     }
-    function refresh(){
-      paint();
-      syncUIFromState();
+    function makeButton(text,fn,description){
+      const b=document.createElement("button");
+      b.type="button";b.textContent=text;b.onclick=fn;b.disabled=busy;
+      b.setAttribute("aria-label",description);
+      return b;
+    }
+    function drawRows(){
+      const list=$("crList");list.replaceChildren();
+      refs.forEach((ref,i)=>{
+        const label="图 "+(i+1);
+        const row=document.createElement("div");row.className="cr-row";row.dataset.role=auto?"auto":ref.role;
+        const pic=makeButton("",()=>choose(i),"替换"+label);
+        pic.className="cr-pic";
+        const thumb=document.createElement("img");thumb.src=ref.url;thumb.alt=label;thumb.draggable=false;
+        const sub=document.createElement("small");sub.textContent="替换";pic.append(thumb,sub);
+        const body=document.createElement("div");body.className="cr-details";
+        const caption=document.createElement("div");caption.className="cr-caption";
+        const title=document.createElement("b");title.textContent=label;caption.append(title);
+        if(i)caption.append(makeButton("上移",()=>{
+          const group=auto?[ref]:refs.filter(x=>x.role===ref.role);
+          const from=refs.indexOf(group[0]);
+          if(!auto && refs[i-1].role!==ref.role){
+            refs.splice(from,group.length);refs.unshift(...group);
+          }else [refs[i-1],refs[i]]=[refs[i],refs[i-1]];
+          change();
+        },"上移"+label+"，同类保持相邻"));
+        caption.append(makeButton("移除",()=>{refs.splice(i,1);if(!refs.length)enabled=false;change();},"移除"+label));
+        const select=document.createElement("select");select.setAttribute("aria-label",label+"的参考模式");
+        if(auto)select.add(new Option("自动 · 根据提示词","auto"));
+        else for(const [value,[text]] of Object.entries(roles))select.add(new Option(text,value));
+        select.disabled=auto||busy;
+        select.value=auto?"auto":ref.role;
+        select.onchange=()=>{
+          const proposed=refs.map(x=>x===ref?select.value:x.role);
+          if(new Set(proposed).size>2){
+            select.value=ref.role;
+            notice("最多两种用途。可先合并另外两张的用途，或改用自动识别。",true);return;
+          }
+          ref.role=select.value;change();
+        };
+        body.append(caption,select);row.append(pic,body);list.append(row);
+      });
+    }
+    function change(message="",error=false){
+      if(!auto && refs.length===3 && refs[0].role===refs[2].role && refs[0].role!==refs[1].role){
+        [refs[1],refs[2]]=[refs[2],refs[1]];
+        message+=" 已将同用途的图片排在一起。";
+      }
+      notice(message,error);drawRows();paint();syncUIFromState();
     }
     function openPanel(){
       if(!isSft())return;
       if(!busy)notice("");
-      paint();
+      drawRows();paint();
       if(!panel.open)panel.showModal();
     }
-    async function upload(file,source){
-      if(busy||!mode||!isSft())return;
-      busy=true;$("crClose").disabled=true;paint();notice("正在准备参考图…");
+    function choose(index){
+      replacing=index;
+      $("crFile").multiple=index<0;
+      $("crFile").click();
+    }
+    async function send(file){
+      const ext={"image/jpeg":"jpg","image/png":"png","image/webp":"webp"}[file?.type];
+      if(!ext)throw Error("请选择 PNG、JPG 或 WebP 图片");
+      if(file.size>32*1024*1024)throw Error("单张图片请控制在 32 MB 以内");
+      if(window.createImageBitmap){
+        const bitmap=await createImageBitmap(file);bitmap.close();
+      }
+      const fd=new FormData();
+      fd.append("image",file,"ref-"+(crypto.randomUUID?.()||Date.now())+"."+ext);
+      fd.append("type","input");fd.append("subfolder","studio-mossref");
+      const res=await fetch("/upload/image",{method:"POST",body:fd,signal:AbortSignal.timeout(90000)});
+      if(!res.ok)throw Error("图片上传失败，请重试");
+      const data=await res.json();
+      if(!data.name||data.type!=="input")throw Error("未收到参考图文件名");
+      return {path:[data.subfolder,data.name].filter(Boolean).join("/"),
+        url:imageUrl({filename:data.name,subfolder:data.subfolder,type:"input"})};
+    }
+    async function upload(files,source,index=-1){
+      if(busy||!caps?.ready||!isSft())return;
+      const items=source?[source]:Array.from(files||[]);
+      if(!items.length)return;
+      if(items.length>(index>=0?1:3-refs.length)){
+        notice("最多 3 张，请减少选择，或点缩略图替换。",true);return;
+      }
+      busy=true;paint();drawRows();
+      let message="",failed=false;
       try{
-        if(source){
-          const res=await fetch(imageUrl(source));
-          if(!res.ok)throw Error("当前图片已无法读取，请重新选择");
-          file=await res.blob();
+        const additions=[];
+        for(const item of items){
+          notice("正在准备参考图 "+(additions.length+1)+" / "+items.length+"…");
+          let file=item;
+          if(source){
+            const res=await fetch(imageUrl(source),{signal:AbortSignal.timeout(45000)});
+            if(!res.ok)throw Error("当前图片已无法读取，请重新选择");
+            file=await res.blob();
+          }
+          const result=await send(file);
+          const previous=additions.at(-1)||refs.at(-1);
+          const n=refs.length+additions.length;
+          result.role=index>=0?refs[index].role:!n?"identity":n===1?"style":previous.role;
+          additions.push(result);
         }
-        const ext={"image/jpeg":"jpg","image/png":"png","image/webp":"webp"}[file?.type];
-        if(!ext)throw Error("请选择 PNG、JPG 或 WebP 图片");
-        if(file.size>32*1024*1024)throw Error("请选择小于 32 MB 的图片");
-        if(window.createImageBitmap){
-          const bitmap=await createImageBitmap(file);
-          bitmap.close();
-        }
-        const fd=new FormData();
-        fd.append("image",file,"ref-"+(crypto.randomUUID?.()||Date.now())+"."+ext);
-        fd.append("type","input");fd.append("subfolder","studio-charref");
-        const res=await fetch("/upload/image",{method:"POST",body:fd,signal:AbortSignal.timeout(90000)});
-        if(!res.ok)throw Error("上传未成功，请重试");
-        const data=await res.json();
-        if(!data.name||data.type!=="input")throw Error("未收到参考图文件名");
-        image={path:[data.subfolder,data.name].filter(Boolean).join("/"),
-          url:imageUrl({filename:data.name,subfolder:data.subfolder,type:"input"})};
+        if(index>=0)refs[index]=additions[0];
+        else refs.push(...additions);
         enabled=true;
-        notice("参考图已就绪，输入动作和场景即可生图");
       }catch(e){
-        notice((e.name==="Error"?e.message:"无法读取或上传图片，请换一张重试")+(image?"。已保留原参考图":""),true);
-      }finally{busy=false;$("crClose").disabled=false;refresh();}
+        failed=true;message=e.name==="Error"?e.message:"无法读取或上传图片，请重试";
+      }finally{busy=false;change(message,failed);}
     }
     function init(){
-      caps=bootstrap.charref;
-      mode=caps?.modes[0]||"";
+      caps=bootstrap.mossref;
       open.onclick=openPanel;
       $("crClose").onclick=$("crDone").onclick=()=>panel.close();
       panel.onclick=e=>{if(e.target===panel && !busy){
@@ -1081,28 +1165,29 @@
       }};
       panel.onkeydown=e=>e.stopPropagation();
       panel.oncancel=e=>{if(busy)e.preventDefault();};
-      $("crDrop").onclick=()=>$("crFile").click();
+      $("crDrop").onclick=()=>choose(-1);
       $("crFile").onchange=e=>{
-        const file=e.target.files[0];e.target.value="";
-        if(file)upload(file);
+        const files=Array.from(e.target.files);e.target.value="";
+        upload(files,null,replacing);replacing=-1;
       };
-      $("crCurrent").onclick=()=>upload(null,current());
-      $("crRemove").onclick=()=>{image=null;enabled=false;notice("已从本次创作移除");refresh();};
-      $("crEnabled").onchange=e=>{enabled=e.target.checked;notice("");refresh();};
-      $("crStrength").oninput=e=>{strength=+e.target.value;paint();};
-      for(const b of panel.querySelectorAll("[data-cr]"))b.onclick=()=>{mode=b.dataset.cr;refresh();};
+      $("crCurrent").onclick=()=>upload([],current());
+      $("crEnabled").onchange=e=>{enabled=e.target.checked;change();};
+      $("crStrength").oninput=updateBias;
+      $("crBias").oninput=()=>{customBias=true;updateBias();};
+      $("crReset").onclick=recommend;
+      $("crManual").onclick=()=>{auto=false;change();};
+      $("crAuto").onclick=()=>{auto=true;change();};
       panel.onpaste=e=>{
         e.stopPropagation();
-        const file=e.clipboardData?.files[0];
-        if(file){e.preventDefault();upload(file);}
+        if(e.clipboardData?.files.length){e.preventDefault();upload(e.clipboardData.files);}
       };
       panel.ondragenter=panel.ondragover=e=>{
-        e.stopPropagation();e.preventDefault();$("crDrop").classList.add("over");
+        e.stopPropagation();e.preventDefault();panel.classList.add("over");
       };
-      panel.ondragleave=()=>$("crDrop").classList.remove("over");
+      panel.ondragleave=()=>panel.classList.remove("over");
       panel.ondrop=e=>{
-        e.stopPropagation();e.preventDefault();$("crDrop").classList.remove("over");
-        if(e.dataTransfer.files[0])upload(e.dataTransfer.files[0]);
+        e.stopPropagation();e.preventDefault();panel.classList.remove("over");
+        upload(e.dataTransfer.files);
       };
       paint();
     }
@@ -1138,31 +1223,30 @@
       let model=add("UNETLoader",{unet_name:p.unet,weight_dtype:"default"});
       const clip=add("CLIPLoader",{clip_name:caps.clip,type:"moss_image",device:"default"});
       const vae=add("VAELoader",{vae_name:caps.vae});
-      model=add("LoraLoaderModelOnly",{model,lora_name:caps.lora,strength_model:strength});
+      const guide=auto?"":refs.map((r,i)=>"Use Picture "+(i+1)+" "+roles[r.role][1]+".").join(" ");
+      const text={clip,prompt:guide?guide+"\n\n"+prompt:prompt,edit_format:"ai-toolkit",image_strength:0.05};
+      const inputs={model,vae,adapter:caps.adapter,cfg_reference:"positive",ref_edge:refs.length===1?768:512,
+        ref_attn_bias:Number($("crBias").value),target_strength:Number($("crStrength").value)};
+      refs.forEach((ref,i)=>{
+        const image=add("LoadImage",{image:ref.path});
+        const suffix=i?"_"+(i+1):"";
+        inputs["reference_image"+suffix]=image;
+        inputs["role"+suffix]=auto?"auto":ref.role;
+        text["images.image_"+i]=image;
+      });
+      // MossRef supplies cached reference features. The text encoder must not receive a VAE.
+      const positive=add("TextEncodeMOSSImageEdit",text);
+      if(guide)g[positive[0]]._meta={studioGuide:guide};
+      const negative=add("CLIPTextEncode",{clip,text:state.negPrompt||""});
+      model=add("MossRefApply",{...inputs,positive});
+      // Apply style only on the output model, after the reference has been read.
       for(const layer of layers){
-        if(accelerator(layer.name)||layer.name===caps.lora)continue;
+        if(accelerator(layer.name)||layer.name===caps.legacy)continue;
         model=add("LoraLoaderModelOnly",{model,lora_name:layer.name,strength_model:layer.strength});
       }
       const latent=add("EmptyFlux2LatentImage",{width:+state.width||832,height:+state.height||1216,batch_size:batch});
-      model=add("MossCharRefLayout",{model,latent});
-      const source=add("LoadImage",{image:image.path});
-      const padded=add("ResizeAndPadImage",{image:source,target_width:448,target_height:448,padding_color:"white",interpolation:"lanczos"});
-      const encode=text=>add("TextEncodeMOSSImageEdit",{clip,vae,"images.image_0":padded,
-        prompt:text,edit_format:"ai-toolkit",image_strength:1});
-      const positive=encode(prompt),negative=encode("");
-      const {steps,cfg,sampler:sampler_name,scheduler}=p;
-      let samples;
-      if(mode==="guided"){
-        const negative_no_reference=add("CLIPTextEncode",{clip,text:""});
-        const guider=add("MossCharRefGuider",{model,positive,negative,negative_no_reference,cfg,reference_guidance:2.5,skip_layer:22});
-        const sigmas=add("BasicScheduler",{model,scheduler,steps,denoise:1});
-        const noise=add("RandomNoise",{noise_seed:seed});
-        const sampler=add("KSamplerSelect",{sampler_name});
-        samples=add("SamplerCustomAdvanced",{noise,guider,sampler,sigmas,latent_image:latent});
-      }else{
-        if(mode==="plain")model=add("SkipLayerGuidanceDiTSimple",{model,double_layers:"",single_layers:"22",start_percent:0,end_percent:1});
-        samples=add("KSampler",{model,positive,negative,latent_image:latent,seed,steps,cfg,sampler_name,scheduler,denoise:1});
-      }
+      const samples=add("KSampler",{model,positive,negative,latent_image:latent,seed,steps:p.steps,cfg:p.cfg,
+        sampler_name:p.sampler,scheduler:p.scheduler,denoise:1});
       const images=add("VAEDecode",{samples,vae});
       add("SaveImage",{images,filename_prefix:"MobileQuickGen"});
       return g;
@@ -1190,7 +1274,7 @@
       .filter((l) => l.enabled && l.name)
       .forEach((l) => loraMap.set(l.name, { name: l.name, strength: Number(l.strength), clipStrength: Number(l.clipStrength ?? l.strength) }));
     const activeLoras = Array.from(loraMap.values());
-    if(charRef.active())return charRef.graph(posClean,seedVal,activeLoras,Number(state.batch)||1);
+    if(mossRef.active())return mossRef.graph(posClean,seedVal,activeLoras,Number(state.batch)||1);
     const graph = {};
     let nextId = 1;
     const alloc = () => String(nextId++);
@@ -1460,8 +1544,8 @@
       return;
     }
 
-    if(charRef.busy())return showToast("请等参考图上传完成");
-    const absent=missing(charRef.active()?{...state,loras:styles()}:state);
+    if(mossRef.busy())return showToast("请等参考图上传完成");
+    const absent=missing(mossRef.active()?{...state,loras:styles()}:state);
     if (absent.length) {
       showToast("缺少组件，请检查配置 · " + absent.map(short).join("、"), 5000);
       return;
@@ -2121,7 +2205,7 @@
     try {
       const res = await fetch("/mobile/api/bootstrap");
       bootstrap = await res.json();
-      charRef.init();
+      mossRef.init();
       initDefaultsFromBootstrap();
       syncUIFromState();
       loadAutocomplete();

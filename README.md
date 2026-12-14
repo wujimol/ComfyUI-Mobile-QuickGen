@@ -31,12 +31,19 @@ git clone https://github.com/wujimol/ComfyUI-Mobile-QuickGen.git
 打开 `ComfyUI-Manager` → `Install via Git URL` → 粘贴：
 `https://github.com/wujimol/ComfyUI-Mobile-QuickGen`
 
-## MOSS SFT 角色参考
+## MossRef v2 多图参考
 
-安装 [CharRef v2](https://huggingface.co/pleiades7/moss-image-edit-charref-v2) 的
-`custom_nodes/moss_image_charref` 及 `models/loras/moss_image_edit_charref_v2.safetensors`，
-需要带 `TextEncodeMOSSImageEdit` 的 ComfyUI。重启后选择 SFT，点击顶栏的「参考」，上传单人图或选用当前图。参考图片保存在 ComfyUI 的 `input/studio-charref` 目录。移除只解除当前选择，刷新页面后需重新选择。
+安装 [MossRef v2 节点及适配器](https://github.com/Neon3579/MossRef) 和
+[编辑权重](https://huggingface.co/chinoll/Moss-Image-Edit)。请遵守上游权重许可（Anime-TextRef v2 为 CC BY-NC 4.0）。
+模型目录如下，安装后重启 ComfyUI。
 
-- 极速使用 SFT Turbo，8 步，CFG 1。标准与加强使用普通 SFT，50 步，CFG 3。加强使用 2.5 参考引导。
-- 画风、画幅、批量和种子沿用画室设置。参考模式临时跳过外置加速 LoRA，负面词留空，关闭后恢复。
-- 推荐作者提供的 `moss_image_sft_turbo_int8_convrot.safetensors`、`qwen3.5_9b_int8_convrot.safetensors` 和 `flux2-vae.safetensors`。可用模式取决于实际安装的底模和节点。
+    models/moss_ref/anime_textref_v2_bf16.safetensors
+    models/moss_ref/Moss-Image-Edit/adapter_config.json
+    models/moss_ref/Moss-Image-Edit/adapter_model.safetensors
+
+选择普通 MOSS SFT，在顶栏点「参考」。可选当前图或一次上传 1～3 张 PNG、JPEG、WebP，点击缩略图替换。
+参考文件保存在 ComfyUI 的 input/studio-mossref 目录，移除只会解除选择。刷新页面后需重新选择。
+
+- 逐图指定可选仅身份、角色含服装、仅画风、仅服装、角色与画风。首张默认仅身份，第二张默认仅画风。最多两种用途，同类图片保持相邻，以面板显示的图号为准。
+- 自动识别由提示词决定每张图的用途，可用 Picture 1、Picture 2、Picture 3 标注。手动模式自动补充指令，不改动编辑框正文。
+- 推荐强度 0.85。单图最长边 768，多图 512。参考偏向作用于所有图片。参考模式使用普通 SFT、35 步、CFG 3.5、Euler 和 sgm_uniform，保留负面词与画风 LoRA，停用外挂加速。关闭参考后恢复原配置。

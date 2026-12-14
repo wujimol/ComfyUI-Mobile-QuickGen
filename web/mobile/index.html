@@ -8,7 +8,7 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <title>画室 3.0 · QuickGen</title>
   <link rel="stylesheet" href="/mobile/assets/style.css?v=3.2.0" />
-  <link rel="stylesheet" href="/mobile/assets/charref.css?v=3.3.0" />
+  <link rel="stylesheet" href="/mobile/assets/charref.css?v=3.5.0" />
 </head>
 <body>
   <svg width="0" height="0" aria-hidden="true" style="position:absolute">
@@ -396,24 +396,31 @@
   </div>
 
   <dialog id="crPanel" aria-labelledby="crTitle">
-    <div class="cr-head"><strong id="crTitle">角色参考</strong><span>SFT · v2</span><button id="crClose" type="button" aria-label="关闭面板">×</button></div>
-    <input id="crFile" type="file" accept="image/png,image/jpeg,image/webp" hidden>
-    <button id="crDrop" type="button" aria-label="选择或替换参考图">
-      <img id="crPreview" alt="角色参考预览" hidden>
-      <span id="crEmpty"><b>＋ 选择参考图</b>单人、浅色背景、自然站姿效果更好</span>
-      <span id="crReplace" hidden>替换图片</span>
-    </button>
-    <div class="cr-actions"><button id="crCurrent">用当前图</button><button id="crRemove">移除</button><label><input type="checkbox" id="crEnabled" role="switch">启用参考</label></div>
-    <div class="cr-modes" role="group" aria-label="参考模式">
-      <button data-cr="turbo">极速<small>8 步</small></button>
-      <button data-cr="plain">标准<small>50 步</small></button>
-      <button data-cr="guided">加强还原<small>50 步</small></button>
+    <div class="cr-head"><div><strong id="crTitle">角色与画风</strong><span>MossRef v2</span></div>
+      <button id="crClose" type="button" aria-label="关闭面板">×</button>
     </div>
-    <label class="cr-strength">参考强度 <input type="range" min="0.1" max="1.5" step="0.05" value="1" id="crStrength"><output for="crStrength" id="crValue">1.00</output></label>
+    <div class="cr-tools">
+      <div class="cr-modes" role="group" aria-label="参考模式">
+        <button id="crManual" aria-pressed="true">逐图指定</button>
+        <button id="crAuto" aria-pressed="false">自动识别</button>
+      </div>
+      <label class="cr-switch"><input type="checkbox" id="crEnabled" role="switch">启用参考</label>
+    </div>
+    <input id="crFile" type="file" accept="image/png,image/jpeg,image/webp" multiple hidden>
+    <div id="crList" aria-label="参考图列表"></div>
+    <div id="crActions">
+      <button id="crDrop" type="button"><span>＋ 添加图片</span><small id="crCount">0 / 3</small></button>
+      <button id="crCurrent" type="button">用当前图</button>
+    </div>
+    <div id="crStatus" role="status" aria-live="polite"></div>
     <p id="crHint"></p>
-    <div id="crStatus" role="status"></div>
-    <button type="button" id="crDone">完成</button>
+    <div class="cr-controls">
+      <label>参考强度<input type="range" min="0" max="1.5" step="0.05" value="0.85" id="crStrength"><output for="crStrength" id="crValue">0.85</output></label>
+      <label>参考偏向<input type="range" min="0" max="1.5" step="0.05" value="0.25" id="crBias"><output for="crBias" id="crBiasValue">0.25</output></label>
+      <div class="cr-note"><span>偏向越高，越贴近参考图</span><button id="crReset" type="button">恢复推荐值</button></div>
+    </div>
+    <div class="cr-footer"><div><b>SFT · 35 步 · CFG 3.5</b><small>保留画风 LoRA，暂停外挂加速</small></div><button type="button" id="crDone">完成</button></div>
   </dialog>
-  <script src="/mobile/assets/app.js?v=3.3.0"></script>
+  <script src="/mobile/assets/app.js?v=3.5.0"></script>
 </body>
 </html>
