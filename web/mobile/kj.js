@@ -8,7 +8,6 @@
     const labels = {character:"人物",object:"物体",text:"文字"};
     const switches = {weight:$("kjWeight"), layout:$("kjLayout"), color:$("kjColor")};
     const available = key => !!caps()?.[names[key]] && (key === "color" || isMoss());
-    const active = key => available(key) && switches[key].checked;
     const hasWeight = s => /\(([^():]+):(-?\d*\.?\d+)\)/.test(s);
     const size = () => [+state().width || 832,+state().height || 1216];
     const clamp = (v, lo=0, hi=1) => Math.max(lo,Math.min(hi,v));
@@ -16,6 +15,9 @@
     let saved = {};
     try { saved = JSON.parse(localStorage.getItem(key)) || {}; } catch {}
     const boxes = Array.isArray(saved.boxes) ? saved.boxes : [];
+    // Empty layouts must bypass both validation and graph construction, even on form restore.
+    const canEnable = key => available(key) && (key !== "layout" || boxes.length > 0);
+    const active = key => canEnable(key) && switches[key].checked;
     let selected = boxes.length-1, drag = null, tab = "weight", photo = null, busy = false, selection;
     switches.weight.checked = saved.weight !== false;
     switches.layout.checked = !!saved.layout && boxes.length > 0;
@@ -24,7 +26,7 @@
     $("kjMethod").value = saved.method || "mkl";
     function save() {
       try {
-        localStorage.setItem(key,JSON.stringify({boxes,layout:switches.layout.checked,
+        localStorage.setItem(key,JSON.stringify({boxes,layout:boxes.length > 0 && switches.layout.checked,
           weight:switches.weight.checked,gain:$("kjGain").value,mix:$("kjMix").value,method:$("kjMethod").value}));
       } catch {}
       sync();
@@ -34,13 +36,14 @@
       $("kjMessage").hidden = !text;
     }
     function sync() {
-      const on = active("layout") && boxes.length || active("color") && photo;
+      if (!boxes.length) switches.layout.checked = false;
+      const on = active("layout") || active("color") && photo;
       open.classList.toggle("kjOn",!!on);
       open.title = ["词权重","区域构图","参考调色"].filter((_,i)=>active(Object.keys(names)[i])).join(" · ") || "画面工具";
       for (const btn of panel.querySelectorAll("[data-kj]")) {
         const k = btn.dataset.kj;
         btn.classList.toggle("kjOn",active(k));
-        switches[k].disabled = !available(k);
+        switches[k].disabled = !canEnable(k);
       }
       $("kjGainValue").value = Number($("kjGain").value).toFixed(2);
       $("kjMixValue").value = Math.round($("kjMix").value*100)+"%";
@@ -249,7 +252,6 @@
       if(busy)return "请等调色参考图上传完成";
       if(active("color") && !photo)return "请在画面工具中选择调色参考图或关闭调色";
       if(active("layout")) {
-        if(!boxes.length)return "请先在画面工具中画出构图区域";
         const i=boxes.findIndex(b=>!(b.type==="text"?b.text:b.desc).trim());
         if(i>=0)return "请填写构图区域 "+(i+1)+" 的"+(boxes[i].type==="text"?"文字":"描述");
       }
